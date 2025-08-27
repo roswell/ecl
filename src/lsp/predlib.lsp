@@ -884,6 +884,7 @@ if not possible."
   (assoc object *member-types*))
 
 (setf (fdefinition 'member-type-object) #'first)
+
 (setf (fdefinition 'member-type-tag) #'second)
 (defsetf member-type-tag (mtype) (new-tag)
   `(rplaca (cdr ,mtype) ,new-tag))
@@ -944,10 +945,6 @@ if not possible."
 
 ;; Find out the tag for a certain type, if it has been already registered.
 ;;
-(defun find-registered-type (spec test)
-  (declare (si::c-local))
-  (find spec *elementary-types* :key #'elementary-type-spec :test test))
-
 (defun find-registered-tag (type &optional (test #'equal))
   (declare (si::c-local))
   (when-let ((etype (find-elementary-type type test)))
@@ -1085,9 +1082,9 @@ if not possible."
            #.(if (eql (- 0.0) 0.0)
                  '(number-member-type object)
                  '(if (minusp (float-sign object))
-                   (simple-member-type object)
-                   (logandc2 (number-member-type object)
-                    (register-member-type (- object) env)))))
+                      (simple-member-type object)
+                      (logandc2 (number-member-type object)
+                                (register-member-type (- object) env)))))
           (t
            (number-member-type object)))))
 
@@ -1447,7 +1444,7 @@ if not possible."
     (case component-type
       ((* t) (return-from register-cons-compound dome-tag))
       ((nil) (return-from register-cons-compound +built-in-tag-nil+)))
-    (let* ((etype (find-registered-type dome-type #'equal))
+    (let* ((etype (find-elementary-type dome-type #'equal))
            (*elementary-types* (elementary-type-dome etype))
            (*member-types* (elementary-type-eqls etype)))
       (prog1 (canonical-type component-type env)
@@ -1455,7 +1452,7 @@ if not possible."
         (dolist (i *elementary-types*)
           (setf dome-tag (logior dome-tag (elementary-type-tag i))))
         (dolist (i *member-types*)
-          (setf dome-tag (logior dome-tag (cdr i))))
+          (setf dome-tag (logior dome-tag (member-type-tag i))))
         ;; Save the updated dukedom and the new tag.
         (setf (elementary-type-tag etype) dome-tag
               (elementary-type-dome etype) *elementary-types*
