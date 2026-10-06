@@ -27,6 +27,9 @@
     install ECL on the preferred destination (specified with "--prefix"
     parameter given to configure script).
 
+  - Hash table weakness :KEY-OR-VALUE behaves the same as :KEY-AND-VALUE.
+    This will be fixed when libgc implements [[https://en.wikipedia.org/wiki/Ephemeron][ephemerons]].
+
 * Pending changes since 26.5.5
 
 - added a new file CONTRIBUTING that outlines expected practices
