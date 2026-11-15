@@ -148,8 +148,11 @@
           ;;
           (*exit* 'LEAVE)
           (*unwind-exit* '(LEAVE))
-          (*destination* *exit*))
-     ,@body))
+          (*destination* *exit*)
+          (*bir* (make-bir)))
+     (bir-embark *bir*)
+     ,@body
+     (bir-finish *bir*)))
 
 (defun-cached env-var-name (n) eql
   (format nil "env~D" n))
@@ -209,18 +212,19 @@
 
 (defvar *last-label* 0)
 
-;;; LABEL represents a destination for a possible control transfer. An unique ID
-;;; is assigned to ensure that there are no two labels of the same name. DENV
-;;; captures the dynamic environment of the label, so when we jump to the label
-;;; we may unwind the dynamic state (see the exit manager). USED-P is a flag is
-;;; set to T when the code "jumps" to the label. -- jd 2023-11-25
-(defstruct (label (:predicate labelp))
-  id
-  denv
-  used-p)
+;;; IBLOCK represents a destination label for a possible control transfer. An
+;;; unique ID is assigned to ensure that there are no two labels of the same
+;;; name. DENV captures the dynamic environment of the label, so when we jump to
+;;; the label we may unwind the dynamic state (see the exit manager). USED-P is
+;;; a flag is set to T when the code "jumps" to the label. -- jd 2023-11-25
 
-(defun next-label (used-p)
-  (make-label :id (incf *last-label*) :denv *unwind-exit* :used-p used-p))
+(defun labelp (label)
+  (typep label 'iblock))
+
+(defun next-label (&optional name)
+  (make-instance 'iblock :name name
+                         :denv *unwind-exit*
+                         :id (incf *last-label*)))
 
 ;;; This macro binds VAR to a label where forms may exit or jump.
 ;;; LABEL may be supplied to reuse a label when it exists.
@@ -228,10 +232,14 @@
   (ext:with-gensyms (reuse label)
     `(let* ((,label ,exit)
             (,reuse (labelp ,label))
-            (,var (if ,reuse ,label (next-label nil)))
+            (,var (if ,reuse ,label (next-label)))
             (*unwind-exit* (adjoin ,var *unwind-exit*)))
        ,@body
+       ;; Fall-through. This will need to be explicit when we start moving
+       ;; blocks.
+       #+ (or) (wt-nl-go ,var)
        (unless ,reuse
+         (bir-rewind *bir* ,var)
          (wt-label ,var)))))
 
 ;;; This macro estabilishes a frame to handle dynamic escapes like GO, THROW and
