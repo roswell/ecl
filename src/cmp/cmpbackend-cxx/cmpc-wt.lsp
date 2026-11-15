@@ -92,12 +92,10 @@
   (wt-go label))
 
 (defun wt-go (label)
-  (setf (label-used-p label) t)
-  (wt "goto L" (label-id label) ";"))
+  (wt "goto L" (iblock-id label) ";"))
 
 (defun wt-label (label)
-  (when (label-used-p label)
-    (wt-nl1 "L" (label-id label) ":;")))
+  (wt-nl1 "L" (iblock-id label) ":;"))
 
 ;;;
 ;;; C/C++ COMMENTS

@@ -35,18 +35,23 @@
           (t (baboon-exit-invalid *exit*)))))
 
 (defun unwind-jump (exit)
-  (%unwind (label-denv exit) *unwind-exit*)
-  (%goto exit))
+  (%unwind (iblock-denv exit) *unwind-exit*)
+  (%goto exit)
+  (bir-return *bir* exit))
 
 (defun unwind-cont (exit)
-  (%unwind (label-denv exit) *unwind-exit*)
-  (%goto exit))
-
-(defun unwind-flee (exit kind)
-  (%escape exit kind))
+  (%unwind (iblock-denv exit) *unwind-exit*)
+  (%goto exit)
+  (bir-insert *bir* exit))
 
 (defun unwind-cond (exit kind &rest args)
-  (%branch exit *unwind-exit* kind args))
+  (%branch exit *unwind-exit* kind args)
+  (bir-branch *bir* exit)
+  (bir-insert *bir* (make-iblock :cont)))
+
+(defun unwind-flee (frame-loc kind)
+  (%escape frame-loc kind)
+  (bir-escape *bir* (bir-elude *bir*)))
 
 ;;;
 
@@ -81,7 +86,7 @@
 ;;; BDS-BIND            -> binding of 1 special variable
 ;;; (LCL n)             -> binding stack pointer to Nth local variable
 ;;; LEAVE               -> outermost location
-;;; #<label id used-p>  -> label (basic block leader)
+;;; #<iblock id used-p> -> label (basic block leader)
 
 (defun compute-unwind (unwind-to unwind-from)
   (declare (si::c-local))
@@ -125,7 +130,8 @@
     (set-loc 'LEAVE loc)
     (setf loc 'LEAVE))
   (%unwind nil *unwind-exit*)
-  (%exit loc))
+  (%exit loc)
+  (bir-return *bir* (bir-leave *bir*)))
 
 (defun unwind-label (loc)
   (declare (si::c-local))
@@ -147,7 +153,8 @@
         (progn
           (set-loc dest loc)
           (%unwind exit-denv from)))
-    (%jump exit from)))
+    (%goto exit)
+    (bir-insert *bir* exit)))
 
 ;;; Conditional JUMP based on the value of *DESTINATION*. This allows FMLA to
 ;;; jump over *EXIT* to skip the dead part of the computation. -- jd 2023-11-16
@@ -160,7 +167,7 @@
          (cond ((not constantp)
                 (unwind-cond label :jump-t loc))
                ((not (null value))
-                (unwind-jump label)))
+                (unwind-cont label)))
          (unless (and constantp (not (null value)))
            (let ((*destination* 'TRASH))
              (if (labelp *exit*)
@@ -170,7 +177,7 @@
          (cond ((not constantp)
                 (unwind-cond label :jump-f loc))
                ((null value)
-                (unwind-jump label)))
+                (unwind-cont label)))
          (unless (and constantp (null value))
            (let ((*destination* 'TRASH))
              (if (labelp *exit*)
@@ -226,7 +233,7 @@
        (wt-nl "if (" (coerce-loc :object x) "==" (coerce-loc :object y) ") "))))
   (wt-open-brace)
   (multiple-value-bind (frs-bind bds-lcl bds-bind stack-frame ihs-p)
-      (compute-unwind (label-denv exit) from)
+      (compute-unwind (iblock-denv exit) from)
     (perform-unwind frs-bind bds-lcl bds-bind stack-frame ihs-p)
     (wt-nl-go exit))
   (wt-nl-close-brace))
@@ -246,11 +253,6 @@
     (:return-from
      ;; The second argument is used only to signal the error.
      (wt-nl "cl_return_from(" (blk-var exit) "," (get-object (blk-name exit)) ");"))))
-
-;;; JUMP is similar to %GOTO, but it allows a fallthough.
-(defun %jump (label from)
-  (unless (eq label (find-if #'labelp from))
-    (wt-nl-go label)))
 
 (defun %goto (label)
   (wt-nl-go label))
