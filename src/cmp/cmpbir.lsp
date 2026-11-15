@@ -117,6 +117,7 @@
     :initarg :name)
    (denv
     :accessor dynamic-environment
+    :reader iblock-denv
     :initarg :denv)
    (inputs
     :accessor iblock-inputs
@@ -133,7 +134,11 @@
     :initform nil)
    (instrucitons
     :reader iblock-instructions
-    :initform (make-array 0 :adjustable t :fill-pointer t))))
+    :initform (make-array 0 :adjustable t :fill-pointer t))
+   ;; Slots inherited from the former LABEL structure.
+   (id
+    :initarg :id
+    :reader iblock-id)))
 
 ;;; INSTRUCTION holds references to inputs and the destination.
 (defclass instruction ()

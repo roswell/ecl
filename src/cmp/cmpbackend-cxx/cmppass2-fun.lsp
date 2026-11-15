@@ -350,7 +350,7 @@
         (setf (second KEYVARS[i]) (+ nkey i))
         (c2bind-loc flag KEYVARS[i]))))
   (when *tail-recursion-info*
-    (setf *tail-recursion-mark* (next-label t))
+    (setf *tail-recursion-mark* (next-label))
     (push *tail-recursion-mark* *unwind-exit*)
     (wt-label *tail-recursion-mark*))
   ;;; Now the parameters are ready, after all!
