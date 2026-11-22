@@ -53,33 +53,25 @@
                   (when (and (tag-p ,tag) (plusp (tag-ref ,tag)))
                     (setf (tag-jump ,tag) (next-label (tag-name ,tag)))
                     ,@body))))
-    (if (null (var-kind tag-var))
-        ;; only local goto's
-        (do-tags (tag body (c2tagbody-body body)))
+    (if (var-kind tag-var)
         ;; some tag used non locally or inside an unwind-protect
-        (let ((*env* *env*) (*env-lvl* *env-lvl*)
-              (*lex* *lex*) (*lcl* *lcl*)
-              (*inline-blocks* 0)
-              (env-grows (env-grows (var-ref-ccb tag-var))))
-          (when env-grows
-            (let ((env-lvl *env-lvl*))
-              (maybe-open-inline-block)
-              (wt-nl "volatile cl_object env" (incf *env-lvl*)
-                     " = env" env-lvl ";")))
+        (let ((*env* *env*)
+              (*env-lvl* *env-lvl*)
+              (*lex* *lex*)
+              (*lcl* *lcl*))
           (when (eq :object (var-kind tag-var))
-            (setf (var-loc tag-var) (next-lcl tag-var))
-            (maybe-open-inline-block)
-            (wt-nl "cl_object " tag-var ";"))
-          (c2bind-loc tag-var 'FRAME++)
+            (setf (var-loc tag-var) (next-lcl tag-var)))
+          (push-instruction :tagbody tag-var)
           (with-unwind-frame (tag-var)
-            (progn
-              (do-tags (tag body nil)
-                (unwind-cond (tag-jump tag) :jump-eq
-                             'VALUEZ  (tag-index tag)))
-              (when (var-ref-ccb tag-var)
-                (wt-nl "ecl_internal_error(\"GO found an inexistent tag\");")))
+              (progn
+                (do-tags (tag body nil)
+                  (unwind-cond (tag-jump tag) :jump-eq
+                               'VALUEZ  (tag-index tag)))
+                (push-instruction :bad-tag tag-var))
             (c2tagbody-body body))
-          (close-inline-blocks)))))
+          (push-instruction :exit-tagbody))
+        ;; only local goto's
+        (do-tags (tag body (c2tagbody-body body))))))
 
 (defun c2tagbody-body (body)
   ;;; INV: BODY is a list of tags and forms. We have processed the body
@@ -89,7 +81,7 @@
            (let ((tag-block (tag-jump this-form)))
              (unless (eq tag-block (bir-trail *bir*))
                (bir-insert *bir* tag-block)))
-           (wt-label (tag-jump this-form)))
+           (push-instruction :label (tag-jump this-form)))
           ((endp rest)
            ;; Last form, it is never a label!
            (c2expr this-form))
