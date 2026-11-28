@@ -734,7 +734,7 @@ collected result will be returned as the value of the LOOP."
                              ,vars
                              ,@(loop-build-destructuring-bindings crocks forms)))))))
       (if *loop-names*
-          (do () ((null (car *loop-names*)) answer)
+          (do () ((null (cdr *loop-names*)) answer)
             (setq answer `(block ,(pop *loop-names*) ,answer)))
           `(block nil ,answer)))))
 
