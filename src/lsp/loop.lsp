@@ -460,7 +460,8 @@ a LET-like macro, and a SETQ-like macro, which perform LOOP-style destructuring.
 
 
 ;;;List of names for the LOOP, supplied by the NAMED clause.
-(defvar *loop-names*)
+(defvar *loop-name*)
+(defvar *loop-name-p*)
 
 ;;;The macroexpansion environment given to the macro.
 (defvar *loop-macro-environment*)
@@ -707,7 +708,8 @@ collected result will be returned as the value of the LOOP."
         (*loop-inside-conditional* nil)
         (*loop-when-it-variable* nil)
         (*loop-never-stepped-variable* nil)
-        (*loop-names* nil)
+        (*loop-name* nil)
+        (*loop-name-p* nil)
         (*loop-collection-cruft* nil))
     (loop-iteration-driver)
     (loop-bind-block)
@@ -733,10 +735,7 @@ collected result will be returned as the value of the LOOP."
                                     (t 'let))
                              ,vars
                              ,@(loop-build-destructuring-bindings crocks forms)))))))
-      (if *loop-names*
-          (do () ((null (car *loop-names*)) answer)
-            (setq answer `(block ,(pop *loop-names*) ,answer)))
-          `(block nil ,answer)))))
+      `(block ,*loop-name* ,answer))))
 
 
 (defun loop-iteration-driver ()
@@ -793,7 +792,7 @@ collected result will be returned as the value of the LOOP."
 
 (defun loop-construct-return (form)
   (declare (si::c-local))
-  `(return-from ,(car *loop-names*) ,form))
+  `(return-from ,*loop-name* ,form))
 
 (defun loop-pseudo-body (form)
   (declare (si::c-local))
@@ -1070,10 +1069,11 @@ collected result will be returned as the value of the LOOP."
       (loop-error "~S is an invalid name for your LOOP." name))
     (when (or *loop-before-loop* *loop-body* *loop-after-epilogue* *loop-inside-conditional*)
       (loop-error "The NAMED ~S clause occurs too late." name))
-    (when *loop-names*
+    (when *loop-name-p*
       (loop-error "You may only use one NAMED clause in your loop: NAMED ~S ... NAMED ~S."
-                  (car *loop-names*) name))
-    (setq *loop-names* (list name nil))))
+                  *loop-name* name))
+    (setq *loop-name-p* t
+          *loop-name* name)))
 
 (defun loop-do-return ()
   (loop-emit-body (loop-construct-return (loop-get-form))))
