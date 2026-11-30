@@ -492,6 +492,12 @@
   ;; loc can be either (LCL n), 'VA-ARGS, (KEYVARS n), (CAR n),
   ;; a constant, or (VAR var) from a let binding. ; ccb
   (declare (type var var))
+  ;; Variable that is to be bound must already have the assigned location. For
+  ;; special and global variables it is a symbol assigned at definition time in
+  ;; MAKE-GLOBAL-VAR and for local variables it is assigned by VLET.
+  (when (eq (var-loc var) 'OBJECT)
+    (baboon :format-control "bind: undeclared variable ~s (~s)."
+            :format-arguments (list (var-name var) (var-kind var))))
   (case (var-kind var)
     ((SPECIAL GLOBAL)
      ;; Optimize the case (let ((*special-var* *special-var*)) ...)
@@ -506,27 +512,16 @@
      (wt-comment (var-name var)))
     (CLOSURE
      (let ((var-loc (var-loc var)))
-       (unless (typep var-loc 'fixnum)
-         ;; first binding: assign location
-         (setq var-loc (next-env))
-         (setf (var-loc var) var-loc))
+       ;; FIXME we should assign CONS at the beginning and use RPLACA here.
        (when (zerop var-loc)
          (wt-nl "env" *env-lvl* " = ECL_NIL;"))
        (wt-nl "CLV" var-loc " = env" *env-lvl*
               " = CONS(" (coerce-loc :object loc) ",env" *env-lvl* ");")
        (wt-comment (var-name var))))
     (LEXICAL
-     (let ((var-loc (var-loc var)))
-       (unless (consp var-loc)
-         ;; first binding: assign location
-         (setq var-loc (next-lex))
-         (setf (var-loc var) var-loc))
-       (wt-nl) (wt-lex var-loc) (wt " = " (coerce-loc :object loc) ";"))
+     (wt-nl) (wt-lex (var-loc var)) (wt " = " (coerce-loc :object loc) ";")
      (wt-comment (var-name var)))
     (t
-     (when (eq (var-loc var) 'OBJECT)
-       (baboon :format-control "bind: undeclared local variable ~s (~s)."
-               :format-arguments (list (var-name var) (var-kind var))))
      (unless (equal (var-loc var) loc)
        (wt-nl var " = " (coerce-loc (var-host-type var) loc) ";")))))
 
@@ -535,27 +530,32 @@
 ;;; is special, then it registers it in *UNWIND-EXIT* for the exist manager.
 (defun vlet (var &optional loc)
   (declare (type var var))
-  (case (var-kind var)
-    ((SPECIAL GLOBAL)
-     ;; (push 'BDS-BIND *unwind-exit*)
-     ;; (setf (var-loc var) *unwind-exit*)
-     )
-    (CLOSURE
-     (unless (eq (var-loc var) 'OBJECT) ; env locations are fixnums
-       (baboon :format-control "vlet: variable (~s) already has a location (~s)."
-               :format-arguments (list (var-name var) (var-loc var))))
+  #+ (or)
+  (unless (or (eql (var-loc var) 'OBJECT)
+              (member (var-kind var) '(SPECIAL GLOBAL)))
+    (baboon :format-control "vlet: variable (~s) already has a location (~s)."
+            :format-arguments (list (var-name var) (var-loc var))))
 
-     (setf (var-loc var)
-           (or loc (next-env))))
-    (LEXICAL
-     (unless (eq (var-loc var) 'OBJECT) ; lex locations are `(*level* . *lex*)
-       (baboon :format-control "vlet: variable (~s) already has a location (~s)."
-               :format-arguments (list (var-name var) (var-loc var))))
-     (setf (var-loc var)
-           (or loc (next-lex))))
-    (otherwise
-     (unless (eq (var-loc var) 'OBJECT) ; lcl locations are `(LCL n t "cname")
-       (baboon :format-control "vlet: variable (~s) already has a location (~s)."
-               :format-arguments (list (var-name var) (var-loc var))))
-     (setf (var-loc var)
-           (or loc (next-lcl (var-name var)))))))
+  ;; nope nopen nope vvvv (but hey, it works :3)
+  (when (eql (var-loc var) 'OBJECT)
+   (case (var-kind var)
+     ((SPECIAL GLOBAL)
+      ;; (push 'BDS-BIND *unwind-exit*)
+      ;; (setf (var-loc var) *unwind-exit*)
+      )
+     (CLOSURE
+      (setf (var-loc var)
+            (or loc (next-env))))
+     (LEXICAL
+      (setf (var-loc var)
+            (or loc (next-lex))))
+     (otherwise
+      (setf (var-loc var)
+            (or loc (next-lcl (var-name var))))))))
+
+(defun check-vlet (var)
+  #+ (or)
+  (when (and (not (member (var-kind var) '(SPECIAL GLOBAL)))
+             (eq (var-loc var) 'OBJECT))
+    (baboon :format-control "check-vlet: variable (~s) doesn't have a location."
+            :format-arguments (list (var-name var)))))

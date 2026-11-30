@@ -343,7 +343,8 @@
                                  :fill-pointer 0)))
     (with-output-to-string (*compiler-output1* string)
       (let ((lambda-expr (fun-lambda fun)))
-        (c2lambda-expr (c1form-arg 0 lambda-expr)
+        (c2lambda-expr fun
+                       (c1form-arg 0 lambda-expr)
                        (c1form-arg 2 lambda-expr)
                        (fun-cfun fun)
                        (fun-name fun)

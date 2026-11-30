@@ -61,7 +61,7 @@
 |#
 
 (defun c2lambda-expr
-    (lambda-list body cfun fname description use-narg required-lcls closure-type
+    (fun lambda-list body cfun fname description use-narg required-lcls closure-type
      optional-type-check-forms keyword-type-check-forms
      c-compatible-variadic-signature
      &aux (requireds (first lambda-list))
@@ -129,6 +129,8 @@
     (setq rest nil
           varargs (or varargs optionals key-flag allow-other-keys)))
 
+  ;(do)
+
   ;; Allocate variables (compiler bookkeeping).
   (flet ((vlet (var &optional loc)
            (when (local-var-p var)
@@ -166,6 +168,11 @@
     (loop for (nil var nil v-p) on keywords by #'cddddr
           do (wt-decl* var)
              (when v-p (wt-decl* v-p))))
+
+  ;; Declare closure and and lexical variables.
+  (dolist (var (fun-local-vars fun))
+    (unless (local-var-p var)
+      (vlet var)))
 
   ;; Declare and assign the variable arguments pointer.
   (when varargs
