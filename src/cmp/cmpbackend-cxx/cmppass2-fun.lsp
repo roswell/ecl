@@ -117,41 +117,57 @@
           requireds (subseq requireds 0 si::c-arguments-limit)
           varargs t))
 
-  ;; For each variable, set its var-loc.
-  ;; For optional and keyword parameters, and lexical variables which
-  ;; can be unboxed, this will be a new LCL.
-  ;; The bind step later will assign to such variable.
-  (labels ((wt-decl (var)
-             (let ((lcl (next-lcl (var-name var))))
-               (wt-nl)
-               (wt (host-type->c-name (var-host-type var)) " " *volatile* lcl ";")
-               lcl))
-           (do-decl (var)
-             (when (local-var-p var) ; no LCL needed for SPECIAL or LEX
-               (setf (var-loc var) (wt-decl var)))))
-    ;; Declare unboxed required arguments
-    (loop for var in requireds
-          when (or (unboxed-var-p var) c-compatible-variadic-signature)
-            do (do-decl var))
-    ;; dont create rest or varargs if not used
-    (when (and rest (< (var-ref rest) 1)
-               (not (eq (var-kind rest) 'SPECIAL)))
-      (setq rest nil
-            varargs (or varargs optionals key-flag allow-other-keys)))
-    ;; Declare &optional variables
-    (do ((opt optionals (cdddr opt)))
-        ((endp opt))
-      (do-decl (first opt))
-      (when (third opt) (do-decl (third opt))))
-    ;; Declare &rest variables
-    (when rest (setq rest-loc (wt-decl rest)))
-    ;; Declare &key variables
-    (do ((key keywords (cddddr key)))
-        ((endp key))
-      (do-decl (second key))
-      (when (fourth key) (do-decl (fourth key)))))
+  ;; Even when C-COMPATIBLE-VARIADIC-SIGNATURE is true T3FUNCTION-HEADER assigns
+  ;; FUN-REQUIRED-LCLS. When we allocate local required vars in this function,
+  ;; we rely on the arity being correct.
+  (unless (= nreq (length required-lcls))
+    (baboon "REQUIRED arguments and REQUIRED-LCLS should have the same length."))
 
-  ;; Declare and assign the variable arguments pointer
+  ;; Dont create rest or varargs if not used.
+  (when (and rest (< (var-ref rest) 1)
+             (not (eq (var-kind rest) 'SPECIAL)))
+    (setq rest nil
+          varargs (or varargs optionals key-flag allow-other-keys)))
+
+  ;; Allocate variables (compiler bookkeeping).
+  (flet ((vlet (var &optional loc)
+           (when (local-var-p var)
+             (vlet var loc))))
+    ;; Allocate vars
+    (loop for var in requireds
+          for lcl in required-lcls
+          if (or (unboxed-var-p var) c-compatible-variadic-signature)
+            do (vlet var)
+          else
+            do (vlet var lcl))
+    (loop for (var nil v-p) on optionals by #'cdddr
+          do (vlet var)
+             (when v-p (vlet v-p)))
+    (when rest
+      (setq rest-loc (next-lcl (var-name rest))))
+    (loop for (nil var nil v-p) on keywords by #'cddddr
+          do (vlet var)
+             (when v-p (vlet v-p))))
+
+  ;; Declare variables (emit C code).
+  (flet ((wt-decl* (var &optional (loc (var-loc var)))
+           (when (and (consp loc) (eql (car loc) 'LCL))
+             (wt-nl)
+             (wt (host-type->c-name (var-host-type var)) " " *volatile* loc ";"))))
+    (loop for var in requireds
+          ;; Don't declare args already in the function signature.
+          when (or (unboxed-var-p var) c-compatible-variadic-signature)
+            do (wt-decl* var))
+    (loop for (var nil v-p) on optionals by #'cdddr
+          do (wt-decl* var)
+             (when v-p (wt-decl* v-p)))
+    (when rest
+      (wt-decl* rest rest-loc))
+    (loop for (nil var nil v-p) on keywords by #'cddddr
+          do (wt-decl* var)
+             (when v-p (wt-decl* v-p))))
+
+  ;; Declare and assign the variable arguments pointer.
   (when varargs
     (flet ((last-variable ()
              (cond ((and required-lcls (not c-compatible-variadic-signature))
@@ -169,15 +185,18 @@
                  (if c-compatible-variadic-signature
                      0
                      nreq)
-                 ");"))
-      (when c-compatible-variadic-signature
-        (setf required-lcls
-              (loop repeat nreq
-                    collect (if simple-varargs 'VA-ARG 'CL-VA-ARG))))))
+                 ");"))))
 
-  ;; Bind required arguments. Produces C statements for unboxed
-  ;; variables, which is why it is done after all declarations.
-  (mapc #'bind required-lcls requireds)
+  ;; Bind required arguments (must go after all declarations):
+  ;; - for c-compatible-variadic-signature bind locals to varargs
+  ;; - for unboxed arguments produce cl_object -> unboxed cast
+  (if (and varargs c-compatible-variadic-signature)
+      (loop with loc = (if simple-varargs 'VA-ARG 'CL-VA-ARG)
+            for req in requireds
+            do (c2bind-loc req loc))
+      (loop for loc in required-lcls
+            for req in requireds
+            do (c2bind-loc req loc)))
 
   (when fname-in-ihs-p
     (setf *ihs-used-p* t)
@@ -245,7 +264,9 @@
                (wt ",TRUE);")
                (wt ",FALSE);"))))
     (when rest
-      (bind rest-loc rest)))
+      (if (local-var-p rest)
+          (vlet rest rest-loc)
+          (c2bind-loc rest rest-loc))))
 
   (when varargs
     (wt-nl (if simple-varargs "va_end(args);" "ecl_va_end(args);")))

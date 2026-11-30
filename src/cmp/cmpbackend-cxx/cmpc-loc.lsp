@@ -524,17 +524,11 @@
        (wt-nl) (wt-lex var-loc) (wt " = " (coerce-loc :object loc) ";"))
      (wt-comment (var-name var)))
     (t
-     (cond ((not (eq (var-loc var) 'OBJECT))
-            ;; already has location (e.g. optional in lambda list)
-            ;; check they are not the same
-            (unless (equal (var-loc var) loc)
-              (wt-nl var " = " (coerce-loc (var-host-type var) loc) ";")))
-           ((and (consp loc) (eql (car loc) 'LCL))
-            ;; set location for lambda list requireds
-            (setf (var-loc var) loc))
-           (t
-            (baboon :format-control "bind: unexpected var-kind (~s) and loc (~s)."
-                    :format-arguments (list (var-kind var) loc)))))))
+     (when (eq (var-loc var) 'OBJECT)
+       (baboon :format-control "bind: undeclared local variable ~s (~s)."
+               :format-arguments (list (var-name var) (var-kind var))))
+     (unless (equal (var-loc var) loc)
+       (wt-nl var " = " (coerce-loc (var-host-type var) loc) ";")))))
 
 ;;; This operator declares variable before binding in the current scope. In the
 ;;; case of lexical variables, it also assigns the location. When the variable
@@ -543,7 +537,8 @@
   (declare (type var var))
   (case (var-kind var)
     ((SPECIAL GLOBAL)
-     ;(push 'BDS-BIND *unwind-exit*)
+     ;; (push 'BDS-BIND *unwind-exit*)
+     ;; (setf (var-loc var) *unwind-exit*)
      )
     (CLOSURE
      (unless (eq (var-loc var) 'OBJECT) ; env locations are fixnums
