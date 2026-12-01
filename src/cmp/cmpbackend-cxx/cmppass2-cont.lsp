@@ -22,7 +22,6 @@
   (if (plusp (var-ref (blk-var blk)))
       (let* ((blk-var (blk-var blk))
              (*env-lvl* *env-lvl*))
-        (check-vref blk-var)
         (with-inline-blocks ()
           (open-inline-block)
           (when (eq :object (var-kind blk-var))

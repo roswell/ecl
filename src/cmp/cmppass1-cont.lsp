@@ -32,10 +32,13 @@
       (when (or (var-ref-ccb blk-var) (var-ref-clb blk-var))
         (incf *setjmps*))
       (if (plusp (blk-ref blk))
-          (make-c1form* 'BLOCK
-                        :local-vars (list blk-var)
-                        :type (values-type-or (blk-type blk) (c1form-type body))
-                        :args blk body)
+          (progn
+            (when (plusp (var-ref blk-var))
+              (check-vref blk-var))
+            (make-c1form* 'BLOCK
+                          :local-vars (list blk-var)
+                          :type (values-type-or (blk-type blk) (c1form-type body))
+                          :args blk body))
           body))))
 
 (defun c1return-from (args)
