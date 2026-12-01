@@ -158,3 +158,24 @@
 (define-codegen (:cxx :label) (instruction)
   (destructuring-bind (label) (instruction-inputs instruction)
     (wt-label label)))
+
+
+;;; cmppass2-cont
+
+;;; WITH-UNWIND-FRAME
+
+(define-codegen (:cxx :frame-unwind) (instruction)
+  (destructuring-bind (tag) (instruction-inputs instruction)
+    (wt-nl-open-brace)
+    (wt-nl "ecl_frs_push(cl_env_copy," tag ");")
+    (wt-nl "if (__ecl_frs_push_result!=0) {")))
+
+(define-codegen (:cxx :frame-normal) (instruction)
+  (destructuring-bind () (instruction-inputs instruction)
+    (wt-nl "} else {")))
+
+(define-codegen (:cxx :frame-finish) (instruction)
+  (destructuring-bind () (instruction-inputs instruction)
+    (wt-nl "}")
+    (wt-nl-close-brace)))
+
