@@ -38,7 +38,6 @@
 
 ;;; Used by let*, defmacro and lambda's &aux, &optional, &rest, &keyword
 (defun c2bind-init (var form)
-  (check-vlet var)
   (case (c1form-name form)
     (LOCATION (bind (c1form-arg 0 form) var))
     (VARIABLE (bind (c1form-arg 0 form) var))
@@ -55,7 +54,6 @@
                (c2expr* form)))))))
 
 (defun c2bind-loc (var loc)
-  (check-vlet var)
   (bind loc var))
 
 (defun c2let* (c1form vars forms body
