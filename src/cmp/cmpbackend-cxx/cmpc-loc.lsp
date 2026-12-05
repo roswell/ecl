@@ -41,6 +41,23 @@
   (declare (ignore vv))
   (princ value *compiler-output1*))
 
+(defun wt-literal (form)
+  (etypecase form
+    ((or INTEGER STRING CHARACTER)
+     (princ form *compiler-output1*))
+    (FLOAT
+     (if (ext:float-nan-p form)
+         (if (minusp form)
+             (format *compiler-output1* "-INFINITY")
+             (format *compiler-output1* "INFINITY"))
+         (etypecase form
+           (SINGLE-FLOAT
+            (format *compiler-output1* "(float)~10,,,,,,'eG" form))
+           (DOUBLE-FLOAT
+            (format *compiler-output1* "~10,,,,,,'eG" form))
+           (LONG-FLOAT
+            (format *compiler-output1* "~,,,,,,'eEl" form)))))))
+
 (defun wt-number (value &optional vv)
   (declare (ignore vv))
   (wt value))
