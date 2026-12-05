@@ -18,10 +18,10 @@
 ;;; The following routines help in determining these types, and also in moving
 ;;; data from one location to another.
 
-;;; VV represents an object referenced in the compiled program. In the first
-;;; pass VV instances are added to the vector *REFERENCED-OBJECT*, and in the
-;;; second pass the backend decides if the referenced object can be inlined, or
-;;; if it needs to be put in the data segment and initialized at load-time.
+;;; VV (value vector) stores objects referenced in the compiled program. In the
+;;; first pass VV locations are added to the array *REFERENCED-OBJECT*, and in
+;;; the second pass the backend decides if the referenced object can be inlined,
+;;; or if it needs to be put in the value vector and initialized at load-time.
 
 (defstruct (vv (:constructor %make-vv))
   (location nil)

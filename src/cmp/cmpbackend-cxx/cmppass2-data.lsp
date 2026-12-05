@@ -368,38 +368,3 @@
     (prog1 (insert-vv (make-vv :value (pop keywords) :always t :used-p t))
       (dolist (k keywords)
         (insert-vv (make-vv :value k :always t :used-p t))))))
-
-
-(defun wt-vv-index (index permanent-p)
-  (cond ((not (numberp index))
-         (wt index))
-        (permanent-p
-         (wt "VV[" index "]"))
-        (t
-         (wt "VVtemp[" index "]"))))
-
-(defun wt-vv-value (vv value)
-  (cond
-    ((eql value CL:T)                      (wt "ECL_T"))
-    ((eql value CL:NIL)                    (wt "ECL_NIL"))
-    ((typep value 'fixnum *cmp-env*)          (wt-fixnum value vv))
-    ((typep value 'character *cmp-env*)       (wt-character value vv))
-    ((typep value 'float *cmp-env*)           (wt-number value vv))
-    ((typep value '(complex float) *cmp-env*) (wt-number value vv))
-    (t (baboon :format-control "wt-vv-value: ~s is not an immediate value, but has no VV index~%"
-               :format-arguments (list value)))))
-
-(defun wt-vv (vv-loc)
-  (setf (vv-used-p vv-loc) t)
-  (let ((index (vv-location vv-loc)))
-    (if (null index)
-        (wt-vv-value vv-loc (vv-value vv-loc))
-        (wt-vv-index index (vv-permanent-p vv-loc)))))
-
-(defun set-vv-index (loc index permanent-p)
-  (wt-nl) (wt-vv-index index permanent-p) (wt "=" (coerce-loc :object loc) ";"))
-
-(defun set-vv (loc vv-loc)
-  (setf (vv-used-p vv-loc) t)
-  (set-vv-index loc (vv-location vv-loc) (vv-permanent-p vv-loc)))
-

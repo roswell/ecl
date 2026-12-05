@@ -424,6 +424,7 @@
 ;;; (USES-VALUES RVAL) returns T. -- jd 2023-12-14
 
 (defun set-unknown-loc (destination loc)
+  (declare (ignore loc))
   (unknown-location 'set-loc destination))
 
 (defun set-loc (destination loc &aux fd)
@@ -549,3 +550,42 @@
            (t
             (baboon :format-control "bind: unexpected var-kind (~s) and loc (~s)."
                     :format-arguments (list (var-kind var) loc)))))))
+
+
+;;; VV (data segment)
+
+(defun wt-vv-index (index permanent-p)
+  (declare (si::c-local))
+  (cond ((not (numberp index))
+         (wt index))
+        (permanent-p
+         (wt "VV[" index "]"))
+        (t
+         (wt "VVtemp[" index "]"))))
+
+(defun wt-vv-value (vv value)
+  (declare (si::c-local))
+  (cond
+    ((eql value CL:T)                      (wt "ECL_T"))
+    ((eql value CL:NIL)                    (wt "ECL_NIL"))
+    ((typep value 'fixnum *cmp-env*)          (wt-fixnum value vv))
+    ((typep value 'character *cmp-env*)       (wt-character value vv))
+    ((typep value 'float *cmp-env*)           (wt-number value vv))
+    ((typep value '(complex float) *cmp-env*) (wt-number value vv))
+    (t (baboon :format-control "wt-vv-value: ~s is not an immediate value, but has no VV index."
+               :format-arguments (list value)))))
+
+(defun wt-vv (vv-loc)
+  (declare (si::c-local))
+  (setf (vv-used-p vv-loc) t)
+  (let ((index (vv-location vv-loc)))
+    (if (null index)
+        (wt-vv-value vv-loc (vv-value vv-loc))
+        (wt-vv-index index (vv-permanent-p vv-loc)))))
+
+(defun set-vv (loc vv-loc)
+  (declare (si::c-local))
+  (setf (vv-used-p vv-loc) t)
+  (let ((index (vv-location vv-loc))
+        (permanent-p (vv-permanent-p vv-loc)))
+    (wt-nl) (wt-vv-index index permanent-p) (wt "=" (coerce-loc :object loc) ";")))
