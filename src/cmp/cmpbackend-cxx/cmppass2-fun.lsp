@@ -205,8 +205,8 @@
       (open-inline-block)
       (setf *ihs-used-p* t)
       (push 'IHS *unwind-exit*)
-      (when (policy-debug-variable-bindings)
-        (build-debug-lexical-env (reverse requireds) t))
+      (ext:when-let ((debug-vars (debug-lexical-env-vars (reverse requireds))))
+        (push-debug-lexical-env debug-vars t))
       (wt-nl "ecl_ihs_push(cl_env_copy,&ihs," fname ",ECL_NIL,_ecl_debug_env);")))
 
   ;; Bind optional parameters as long as there remain arguments.
