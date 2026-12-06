@@ -25,32 +25,10 @@
         (nsubst-var var form)
         t))))
 
-(defun locative-type-from-var-kind (kind)
-  (cdr (assoc kind
-              '((:object . "_ecl_object_loc")
-                (:fixnum . "_ecl_fixnum_loc")
-                (:char . "_ecl_base_char_loc")
-                (:float . "_ecl_float_loc")
-                (:double . "_ecl_double_loc")
-                (:long-double . "_ecl_long_double_loc")
-                (:csfloat . "_ecl_csfloat_loc")
-                (:cdfloat . "_ecl_cdfloat_loc")
-                (:clfloat . "_ecl_clfloat_loc")
-                #+sse2 (:int-sse-pack . "_ecl_int_sse_pack_loc")
-                #+sse2 (:float-sse-pack . "_ecl_float_sse_pack_loc")
-                #+sse2 (:double-sse-pack . "_ecl_double_sse_pack_loc")
-                ((special global closure lexical) . NIL)))))
-
-(defun debug-lexical-env-vars (vars)
-  ;; Filter out variables that we know how to store in the debug information
-  ;; table. This excludes among other things closures and special variables.
-  (and (policy-debug-variable-bindings)
-       (remove-if-not #'locative-type-from-var-kind vars)))
-
-(defun push-debug-lexical-env (vars &optional first)
+(defun push-let-debug-lexical-env (vars)
+  (declare (si::c-local))
   (setf *ihs-used-p* t)
-  (unless first
-    (open-inline-block))
+  (open-inline-block)
   ;; Generate two tables, a static one with information about the variables,
   ;; including name and type, and dynamic one, which is a vector of pointer to
   ;; the variables.
@@ -65,18 +43,17 @@
     (wt "};"))
   (progn ;; _ecl_debug_info_raw[]
     (wt-nl "const cl_index _ecl_debug_info_raw[]={")
-    (wt-nl (if first "(cl_index)(ECL_NIL)," "(cl_index)(_ecl_debug_env),")
-           "(cl_index)(_ecl_descriptors)")
+    (wt-nl "(cl_index)(_ecl_debug_env),(cl_index)(_ecl_descriptors)")
     (loop for var in vars
           do (wt ",(cl_index)(&" (var-loc var) ")"))
     (wt "};"))
   ;; _ecl_debug_env
   (wt-nl "ecl_def_ct_vector(_ecl_debug_env,ecl_aet_index,_ecl_debug_info_raw,"
          (+ 2 (length vars)) ",,);")
-  (unless first
-    (wt-nl "ihs.lcl_env = _ecl_debug_env;")))
+  (wt-nl "ihs.lcl_env = _ecl_debug_env;"))
 
-(defun pop-debug-lexical-env ()
+(defun pop-let-debug-lexical-env ()
+  (declare (si::c-local))
   (close-inline-block)
   (wt-nl "ihs.lcl_env = _ecl_debug_env;"))
 
@@ -142,9 +119,9 @@
   ;; Optionally register the variables with the IHS frame for debugging
   (ext:if-let ((debug-vars (debug-lexical-env-vars (reverse useful-vars))))
     (let ((*unwind-exit* (list* 'IHS-ENV*unwind-exit*)))
-      (push-debug-lexical-env debug-vars nil)
+      (push-let-debug-lexical-env debug-vars)
       (c2expr body)
-      (pop-debug-lexical-env))
+      (pop-let-debug-lexical-env))
     (c2expr body))
   (close-inline-block))
 
