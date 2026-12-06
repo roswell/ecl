@@ -57,23 +57,6 @@
   (close-inline-block)
   (wt-nl "ihs.lcl_env = _ecl_debug_env;"))
 
-;;; Used by let*, defmacro and lambda's &aux, &optional, &rest, &keyword
-(defun bind-init (form var)
-  (let ((kind (var-kind var)))
-    (if (member kind '(CLOSURE LEXICAL SPECIAL GLOBAL))
-        ;; Binding these variables is complicated and involves lexical
-        ;; environments, global environments, etc. If we use `(BIND var)
-        ;; as destination, BIND might receive the wrong environment.
-        (with-inline-blocks ()
-          (let ((locs (coerce-args (inline-args (list form)))))
-            (bind (first locs) var)
-            ;; Notice that we do not need to update *UNWIND-EXIT* because BIND
-            ;; does it for us.
-            ))
-        ;; The simple case of a variable which is local to a function.
-        (let ((*destination* `(BIND ,var)))
-          (c2expr* form)))))
-
 (defun c2let* (c1form vars forms body
                &aux
                (*volatile* (c1form-volatile* c1form))
@@ -95,7 +78,7 @@
     (declare (type var var))
     (ext:when-let ((kind (local-var-p var)))
       (when (useful-var-p var)
-        (bind (next-lcl (var-name var)) var)
+        (c2bind-loc var (next-lcl (var-name var)))
         (wt-nl (host-type->c-name kind) " " *volatile* var ";")
         (push var useful-vars))))
   ;; Create closure bindings for closed-over variables
@@ -112,10 +95,8 @@
              ((local-var-p var)
               (let ((*destination* var))
                 (c2expr* form)))
-             ((case (c1form-name form)
-                (LOCATION (bind (c1form-arg 0 form) var))
-                (VARIABLE (bind (c1form-arg 0 form) var))
-                (t (bind-init form var))))))
+             (t
+              (c2bind-init var form))))
   ;; Optionally register the variables with the IHS frame for debugging
   (ext:if-let ((debug-vars (debug-lexical-env-vars (reverse useful-vars))))
     (let ((*unwind-exit* (list* 'IHS-ENV*unwind-exit*)))
@@ -138,7 +119,7 @@
       (declare (type var var))
       (ext:when-let ((kind (local-var-p var)))
         (when (useful-var-p var)
-          (bind (next-lcl (var-name var)) var)
+          (c2bind-loc var (next-lcl (var-name var)))
           (wt-nl (host-type->c-name kind) " " *volatile* var ";"))))
     ;; 2) If there are closure variables, set up an environment.
     (when (env-grows (some #'var-ref-ccb vars))
@@ -213,7 +194,7 @@
   (cond ((not use-bind)
          (set-loc var loc))
         ((useful-var-p var)
-         (bind loc var))))
+         (c2bind-loc var loc))))
 
 (defun values-loc-or-value0 (i)
   (declare (si::c-local))
