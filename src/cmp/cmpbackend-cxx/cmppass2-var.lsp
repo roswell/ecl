@@ -41,46 +41,43 @@
                 #+sse2 (:double-sse-pack . "_ecl_double_sse_pack_loc")
                 ((special global closure lexical) . NIL)))))
 
-(defun build-debug-lexical-env (var-locations &optional first)
-  (let* ((filtered-locations '())
-         (filtered-codes '()))
-    ;; Filter out variables that we know how to store in the debug information
-    ;; table. This excludes among other things closures and special variables.
-    (loop for var in var-locations
-          for name = (let ((*package* (find-package "KEYWORD")))
-                       (format nil "\"~S\"" (var-name var)))
-          for code = (locative-type-from-var-kind (var-kind var))
-          for loc = (var-loc var)
-          when (and code (consp loc) (eq (first loc) 'LCL))
-            do (progn
-                 (push (cons name code) filtered-codes)
-                 (push loc filtered-locations)))
-    ;; Generate two tables, a static one with information about the variables,
-    ;; including name and type, and dynamic one, which is a vector of pointer to
-    ;; the variables.
-    (when filtered-codes
-      (setf *ihs-used-p* t)
-      (unless first
-        (open-inline-block))
-      (wt-nl "static const struct ecl_var_debug_info _ecl_descriptors[]={")
-      (loop for (name . code) in filtered-codes
-            for i from 0
-            do (wt-nl (if (zerop i) "{" ",{") name "," code "}"))
-      (wt "};")
-      (wt-nl "const cl_index _ecl_debug_info_raw[]={")
-      (wt-nl (if first "(cl_index)(ECL_NIL)," "(cl_index)(_ecl_debug_env),")
-             "(cl_index)(_ecl_descriptors)")
-      (loop for var-loc in filtered-locations
-            do (wt ",(cl_index)(&" var-loc ")"))
-      (wt "};")
-      (wt-nl "ecl_def_ct_vector(_ecl_debug_env,ecl_aet_index,_ecl_debug_info_raw,"
-             (+ 2 (length filtered-locations))
-             ",,);")
-      (unless first
-        (wt-nl "ihs.lcl_env = _ecl_debug_env;")))
-    filtered-codes))
+(defun debug-lexical-env-vars (vars)
+  ;; Filter out variables that we know how to store in the debug information
+  ;; table. This excludes among other things closures and special variables.
+  (and (policy-debug-variable-bindings)
+       (remove-if-not #'locative-type-from-var-kind vars)))
+
+(defun push-debug-lexical-env (vars &optional first)
+  (setf *ihs-used-p* t)
+  (unless first
+    (open-inline-block))
+  ;; Generate two tables, a static one with information about the variables,
+  ;; including name and type, and dynamic one, which is a vector of pointer to
+  ;; the variables.
+  (progn ;; ecl_descriptors[]
+    (wt-nl "static const struct ecl_var_debug_info _ecl_descriptors[]={")
+    (loop for var in vars
+          for i from 0 do
+            (let ((name (let ((*package* (find-package "KEYWORD")))
+                          (format nil "\"~S\"" (var-name var))))
+                  (code (locative-type-from-var-kind (var-kind var))))
+              (wt-nl (if (zerop i) "{" ",{") name "," code "}")))
+    (wt "};"))
+  (progn ;; _ecl_debug_info_raw[]
+    (wt-nl "const cl_index _ecl_debug_info_raw[]={")
+    (wt-nl (if first "(cl_index)(ECL_NIL)," "(cl_index)(_ecl_debug_env),")
+           "(cl_index)(_ecl_descriptors)")
+    (loop for var in vars
+          do (wt ",(cl_index)(&" (var-loc var) ")"))
+    (wt "};"))
+  ;; _ecl_debug_env
+  (wt-nl "ecl_def_ct_vector(_ecl_debug_env,ecl_aet_index,_ecl_debug_info_raw,"
+         (+ 2 (length vars)) ",,);")
+  (unless first
+    (wt-nl "ihs.lcl_env = _ecl_debug_env;")))
 
 (defun pop-debug-lexical-env ()
+  (close-inline-block)
   (wt-nl "ihs.lcl_env = _ecl_debug_env;"))
 
 ;;; Used by let*, defmacro and lambda's &aux, &optional, &rest, &keyword
@@ -105,7 +102,8 @@
                (*volatile* (c1form-volatile* c1form))
                (*unwind-exit* *unwind-exit*)
                (*env* *env*)
-               (*env-lvl* *env-lvl*))
+               (*env-lvl* *env-lvl*)
+               (useful-vars '()))
   ;; Replace read-only variables when it is worth doing it.
   (loop for var in vars
         for rest-forms on (append forms (list body))
@@ -121,7 +119,8 @@
     (ext:when-let ((kind (local-var-p var)))
       (when (useful-var-p var)
         (bind (next-lcl (var-name var)) var)
-        (wt-nl (host-type->c-name kind) " " *volatile* var ";"))))
+        (wt-nl (host-type->c-name kind) " " *volatile* var ";")
+        (push var useful-vars))))
   ;; Create closure bindings for closed-over variables
   (when (env-grows (some #'var-ref-ccb vars))
     (let ((env-lvl *env-lvl*))
@@ -141,16 +140,12 @@
                 (VARIABLE (bind (c1form-arg 0 form) var))
                 (t (bind-init form var))))))
   ;; Optionally register the variables with the IHS frame for debugging
-  (if (policy-debug-variable-bindings)
-      (let ((*unwind-exit* *unwind-exit*)
-            (useful-vars (remove-if-not #'useful-var-p vars)))
-        (if (build-debug-lexical-env useful-vars nil)
-            (let ((*unwind-exit* (list* 'IHS-ENV *unwind-exit*)))
-              (c2expr body)
-              (close-inline-block)
-              (pop-debug-lexical-env))
-            (c2expr body)))
-      (c2expr body))
+  (ext:if-let ((debug-vars (debug-lexical-env-vars (reverse useful-vars))))
+    (let ((*unwind-exit* (list* 'IHS-ENV*unwind-exit*)))
+      (push-debug-lexical-env debug-vars nil)
+      (c2expr body)
+      (pop-debug-lexical-env))
+    (c2expr body))
   (close-inline-block))
 
 (defun c2multiple-value-bind (c1form vars init-form body)
