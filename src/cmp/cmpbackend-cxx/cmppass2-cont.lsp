@@ -31,7 +31,7 @@
             ;; var is referenced from a closure which may escape.
             (let ((env-lvl *env-lvl*))
               (wt-nl "cl_object " *volatile* "env" (incf *env-lvl*) " = env" env-lvl ";")))
-          (bind 'FRAME++ blk-var)
+          (c2bind-loc blk-var 'FRAME++)
           (with-unwind-frame (blk-var)
               (unwind-exit 'VALUEZ)
             (c2expr body))
@@ -77,7 +77,7 @@
             (setf (var-loc tag-loc) (next-lcl))
             (maybe-open-inline-block)
             (wt-nl "cl_object " tag-loc ";"))
-          (bind 'FRAME++ tag-loc)
+          (c2bind-loc tag-loc 'FRAME++)
           (with-unwind-frame (tag-loc)
             (progn
               (do-tags (tag body nil)

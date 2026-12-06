@@ -28,7 +28,7 @@
                   (setq env-grows (var-ref-ccb var))))
                (otherwise
                 (maybe-open-inline-block)
-                (bind (next-lcl) var)
+                (c2bind-loc var (next-lcl))
                 (wt-nl "cl_object " *volatile* var ";")))
         finally
            ;; if we have closed variables
@@ -38,7 +38,7 @@
                (wt "cl_object " *volatile* "env" (incf *env-lvl*) " = env" env-lvl ";")))
            ;; bind closed locations because of possible circularities
            (loop for var in closed-vars
-                 do (bind *vv-nil* var)))
+                 do (c2bind-loc var *vv-nil*)))
   ;; create the functions:
   (map nil #'update-function-env funs)
   ;; - then assign to it
@@ -223,7 +223,7 @@
 
   ;; Bind required arguments. Produces C statements for unboxed
   ;; variables, which is why it is done after all declarations.
-  (mapc #'bind required-lcls requireds)
+  (mapc #'c2bind-loc requireds required-lcls)
 
   (when fname-in-ihs-p
     (let ((fname (get-object (or description fname) :test #'equal)))
@@ -250,18 +250,18 @@
             ((endp opt))
           (wt-nl "if (i >= narg) {")
           (let ((*opened-c-braces* (1+ *opened-c-braces*)))
-            (bind-init (second opt) (first opt))
+            (c2bind-init (first opt) (second opt))
             (when (third opt)
-              (bind *vv-nil* (third opt))))
+              (c2bind-loc (third opt) *vv-nil*)))
           (wt-nl "} else {")
           (let ((*opened-c-braces* (1+ *opened-c-braces*))
                 (*unwind-exit* *unwind-exit*))
             (wt-nl "i++;")
-            (bind va-arg-loc (first opt))
+            (c2bind-loc (first opt) va-arg-loc)
             (if (car type-check)
                 (c2expr* (car type-check)))
             (when (third opt)
-              (bind *vv-t* (third opt))))
+              (c2bind-loc (third opt) *vv-t*)))
           (wt-nl "}")))))
 
   (when (or rest key-flag allow-other-keys)
@@ -279,7 +279,7 @@
            (if rest (wt ",(cl_object*)&" rest-loc) (wt ",NULL"))
            (wt (if allow-other-keys ",TRUE);" ",FALSE);"))))
     (when rest
-      (bind rest-loc rest)))
+      (c2bind-loc rest rest-loc)))
 
   (when varargs
     (wt-nl (if simple-varargs "va_end(args);" "ecl_va_end(args);")))
@@ -305,7 +305,7 @@
              ;; no initform
              ;; ECL_NIL has been set in keyvars if keyword parameter is not supplied.
              (setf (second KEYVARS[i]) i)
-             (bind KEYVARS[i] var)
+             (c2bind-loc var KEYVARS[i])
              (when (car type-check)
                (c2expr* (car type-check))))
             (t
@@ -314,17 +314,17 @@
              (wt-nl "if (Null(") (wt-loc KEYVARS[i]) (wt ")) {")
              (let ((*unwind-exit* *unwind-exit*)
                    (*opened-c-braces* (1+ *opened-c-braces*)))
-               (bind-init init var))
+               (c2bind-init var init))
              (wt-nl "} else {")
              (let ((*opened-c-braces* (1+ *opened-c-braces*)))
                (setf (second KEYVARS[i]) i)
-               (bind KEYVARS[i] var)
+               (c2bind-loc var KEYVARS[i])
                (when (car type-check)
                  (c2expr* (car type-check))))
              (wt-nl "}")))
       (when flag
         (setf (second KEYVARS[i]) (+ nkey i))
-        (bind KEYVARS[i] flag))))
+        (c2bind-loc flag KEYVARS[i]))))
   (when *tail-recursion-info*
     (setf *tail-recursion-mark* (next-label t))
     (push *tail-recursion-mark* *unwind-exit*)
