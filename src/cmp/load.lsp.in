@@ -54,6 +54,7 @@
     "src:cmp;cmpbackend-cxx;cmpc-arg-inl.lsp"
     "src:cmp;cmpbackend-cxx;cmpc-fun-inl.lsp"
     "src:cmp;cmpbackend-cxx;cmpc-init-name.lsp"
+    "src:cmp;cmpbackend-cxx;cmpc-ir.lsp"
     ;; Inliner definitions
     "src:cmp;cmpbackend-cxx;cmpc-inl-lspfun.lsp"
     "src:cmp;cmpbackend-cxx;cmpc-inl-sysfun.lsp"
