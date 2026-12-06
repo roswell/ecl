@@ -234,12 +234,18 @@
         (push-fun-debug-lexical-env debug-vars))
       (wt-nl "ecl_ihs_push(cl_env_copy,&ihs," fname ",ECL_NIL,_ecl_debug_env);")))
 
+  ;; When binding optional and keyword parameters, we have duplicate calls to
+  ;; BIND to assign default value when the argument is not present, i.e:
+  ;;
+  ;;   if(i>=narg) BIND
+  ;;   else        BIND
+  ;;
+  ;; that may result in duplicate 'BDS-BIND entries in *UNWIND-EXIT* and in too
+  ;; many calls bds_unwind1(). To avoid that we rebind *UNWIND-EXIT* in one
+  ;; branch and discard erroneous entries.
+
   ;; Bind optional parameters as long as there remain arguments.
   (when optionals
-    ;; When binding optional values, we use two calls to BIND. This means
-    ;; 'BDS-BIND is pushed twice on *unwind-exit*, which results in two calls
-    ;; to bds_unwind1(), which is wrong. A simple fix is to save *unwind-exit*
-    ;; which is what we do here.
     (let ((va-arg-loc (if simple-varargs 'VA-ARG 'CL-VA-ARG)))
       ;; counter for optionals
       (with-inline-blocks ()
@@ -248,21 +254,24 @@
         (do ((opt optionals (cdddr opt))
              (type-check optional-type-check-forms (cdr type-check)))
             ((endp opt))
-          (wt-nl "if (i >= narg) {")
-          (let ((*opened-c-braces* (1+ *opened-c-braces*)))
-            (c2bind-init (first opt) (second opt))
-            (when (third opt)
-              (c2bind-loc (third opt) *vv-nil*)))
-          (wt-nl "} else {")
-          (let ((*opened-c-braces* (1+ *opened-c-braces*))
-                (*unwind-exit* *unwind-exit*))
-            (wt-nl "i++;")
-            (c2bind-loc (first opt) va-arg-loc)
-            (if (car type-check)
+          (let ((var (first opt))
+                (init (second opt))
+                (flag (third opt)))
+            (wt-nl "if (i >= narg) {")
+            (let ((*opened-c-braces* (1+ *opened-c-braces*)))
+              (c2bind-init var init)
+              (when flag
+                (c2bind-loc flag *vv-nil*)))
+            (wt-nl "} else {")
+            (let ((*opened-c-braces* (1+ *opened-c-braces*))
+                  (*unwind-exit* *unwind-exit*))
+              (wt-nl "i++;")
+              (c2bind-loc var va-arg-loc)
+              (when (car type-check)
                 (c2expr* (car type-check)))
-            (when (third opt)
-              (c2bind-loc (third opt) *vv-t*)))
-          (wt-nl "}")))))
+              (when flag
+                (c2bind-loc flag *vv-t*)))
+            (wt-nl "}"))))))
 
   (when (or rest key-flag allow-other-keys)
     (cond ((not (or key-flag allow-other-keys))
@@ -276,8 +285,12 @@
                   (wt-nl "cl_parse_key(args,0,NULL,NULL")))
            ;; This explicit coercion is required to remove the "volatile"
            ;; declaration on some variables.
-           (if rest (wt ",(cl_object*)&" rest-loc) (wt ",NULL"))
-           (wt (if allow-other-keys ",TRUE);" ",FALSE);"))))
+           (if rest
+               (wt ",(cl_object*)&" rest-loc)
+               (wt ",NULL"))
+           (if allow-other-keys
+               (wt ",TRUE);")
+               (wt ",FALSE);"))))
     (when rest
       (c2bind-loc rest rest-loc)))
 
@@ -285,6 +298,7 @@
     (wt-nl (if simple-varargs "va_end(args);" "ecl_va_end(args);")))
 
   ;;; Bind keywords.
+  ;;; Keys are bound from a variable assigned while binding &rest parameters.
   (do ((kwd keywords (cddddr kwd))
        (all-kwd nil)
        (KEYVARS[i] `(KEYVARS 0))
