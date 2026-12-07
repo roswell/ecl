@@ -122,7 +122,7 @@
   (unless (eq closure-type 'CLOSURE)
     (wt-nl "cl_object " *volatile* "env0 = ECL_NIL;"))
 
-  (when  (plusp *max-env*)
+  (when (plusp *max-env*)
     ;; Closure structure has to be marked volatile or else GCC may
     ;; optimize away writes into it because it does not know it shared
     ;; with the rest of the world.
