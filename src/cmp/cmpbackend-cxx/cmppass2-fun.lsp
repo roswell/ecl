@@ -106,30 +106,40 @@
     the caller asks for it.
 |#
 
-(defun c2lambda-expr
-    (lambda-list body cfun fname description use-narg required-lcls closure-type
-     optional-type-check-forms keyword-type-check-forms
-     c-compatible-variadic-signature
-     &aux (requireds (first lambda-list))
-       (optionals (second lambda-list))
-       (rest (third lambda-list)) rest-loc
-       (key-flag (fourth lambda-list))
-       (keywords (fifth lambda-list))
-       (allow-other-keys (sixth lambda-list))
-       (nreq (length requireds))
-       (nopt (/ (length optionals) 3))
-       (nkey (/ (length keywords) 4))
-       (varargs (or optionals rest key-flag allow-other-keys
-                    (and c-compatible-variadic-signature requireds)))
-       (fname-in-ihs-p (or (policy-debug-variable-bindings)
-                           (and (policy-debug-ihs-frame)
-                                (or description fname))))
-       simple-varargs
-       (*permanent-data* t)
-       (*unwind-exit* *unwind-exit*)
-       (*env* *env*)
-       (*inline-blocks* 0)
-       (last-arg))
+(defun c2lambda-expr (fun lambda-list body
+                      &aux
+                        ;; function properties
+                        (cfun (fun-cfun fun))
+                        (fname (fun-name fun))
+                        (description (fun-description fun))
+                        (use-narg (fun-needs-narg fun))
+                        (required-lcls (fun-required-lcls fun))
+                        (closure-type (fun-closure fun))
+                        (optional-type-check-forms (fun-optional-type-check-forms fun))
+                        (keyword-type-check-forms (fun-keyword-type-check-forms fun))
+                        (c-compatible-variadic-signature (fun-c-compatible-variadic-signature fun))
+                        ;; destructured lambda list
+                        (requireds (first lambda-list))
+                        (optionals (second lambda-list))
+                        (rest (third lambda-list)) rest-loc
+                        (key-flag (fourth lambda-list))
+                        (keywords (fifth lambda-list))
+                        (allow-other-keys (sixth lambda-list))
+                        ;; handler variables and flags
+                        (nreq (length requireds))
+                        (nopt (/ (length optionals) 3))
+                        (nkey (/ (length keywords) 4))
+                        (varargs (or optionals rest key-flag allow-other-keys
+                                     (and c-compatible-variadic-signature requireds)))
+                        (fname-in-ihs-p (or (policy-debug-variable-bindings)
+                                            (and (policy-debug-ihs-frame)
+                                                 (or description fname))))
+                        simple-varargs
+                        ;; compiler state
+                        (*permanent-data* t)
+                        (*unwind-exit* *unwind-exit*)
+                        (*env* *env*)
+                        (*inline-blocks* 0))
   (declare (fixnum nreq nkey))
 
   (if (and fname ;; named function
@@ -140,8 +150,8 @@
            (null optionals)  ;; no optionals,
            (null rest)       ;; no rest parameter, and
            (null key-flag))  ;; no keywords.
-    (setf *tail-recursion-info* (cons *tail-recursion-info* requireds))
-    (setf *tail-recursion-info* nil))
+      (setf *tail-recursion-info* (cons *tail-recursion-info* requireds))
+      (setf *tail-recursion-info* nil))
 
   ;; check number of arguments
   (wt-maybe-check-num-arguments use-narg
