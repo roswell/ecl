@@ -162,6 +162,9 @@
   (format nil "lex~D" n))
 
 (defun next-lcl (var)
+  (unless (local-var-p var)
+    (baboon :format-control "next-lcl: allocating LCL for variable ~s (~s)."
+            :format-arguments (list (var-name var) (var-kind var))))
   (let* ((name (and var (var-name var)))
          (cname (if (and name (symbol-package name))
                     (lisp-to-c-name name)
