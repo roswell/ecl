@@ -363,11 +363,15 @@ compatible variadic signature."
   (let* ((comma "")
          (lambda-expr (fun-lambda fun))
          (lambda-list (c1form-arg 0 lambda-expr))
-         (requireds (loop
-                       repeat si::c-arguments-limit
-                       for arg in (car lambda-list)
-                       collect (next-lcl arg))))
-    (setf (fun-required-lcls fun) requireds)
+         (required-lcls (when (null omit-requireds)
+                          (loop
+                            repeat si::c-arguments-limit
+                            for arg in (car lambda-list)
+                            if (eq (local-var-p arg) :object)
+                              collect (setf (var-loc arg) (next-lcl arg))
+                            else
+                              collect (var-loc (make-lcl-var))))))
+    (setf (fun-required-lcls fun) required-lcls)
     (cond ((fun-exported fun)
            (wt-nl-h "ECL_DLLEXPORT cl_object " cfun "(")
            (wt-nl "cl_object " cfun "("))
@@ -382,11 +386,10 @@ compatible variadic signature."
       (wt-h comma "volatile cl_object  *")
       (wt comma "volatile cl_object *lex" n)
       (setf comma ", "))
-    (unless omit-requireds
-      (loop for lcl in requireds
-            do (wt-h comma "cl_object " *volatile*)
-               (wt comma "cl_object " *volatile* lcl)
-               (setf comma ", ")))
+    (dolist (lcl required-lcls)
+      (wt-h comma "cl_object " *volatile*)
+      (wt comma "cl_object " *volatile* lcl)
+      (setf comma ", "))
     (when needs-narg
       (wt-h ", ...")
       (wt ", ..."))

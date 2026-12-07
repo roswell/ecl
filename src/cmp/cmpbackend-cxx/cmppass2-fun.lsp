@@ -177,14 +177,14 @@
   ;; For optional and keyword parameters, and lexical variables which
   ;; can be unboxed, this will be a new LCL.
   ;; The bind step later will assign to such variable.
-  (labels ((wt-decl (var)
-             (let ((lcl (next-lcl var)))
-               (wt-nl)
-               (wt (host-type->c-name (var-host-type var)) " " *volatile* lcl ";")
-               lcl))
+  (labels ((wt-decl (var lcl)
+             (wt-nl (host-type->c-name (var-host-type var)) " " *volatile* lcl ";"))
            (do-decl (var)
              (when (local-var-p var) ; no LCL needed for SPECIAL or LEX
-               (setf (var-loc var) (wt-decl var)))))
+               (let ((loc (next-lcl var)))
+                 (setf (var-loc var) loc)
+                 (wt-decl var loc)
+                 loc))))
     ;; Declare unboxed required arguments
     (loop for var in requireds
           when (or (unboxed-var-p var) c-compatible-variadic-signature)
@@ -200,7 +200,12 @@
       (do-decl (first opt))
       (when (third opt) (do-decl (third opt))))
     ;; Declare &rest variables
-    (when rest (setq rest-loc (wt-decl rest)))
+    (when rest
+      (if (local-var-p rest)
+          (setf rest-loc (do-decl rest))
+          (let ((rest-var (make-lcl-var)))
+            (setf rest-loc (var-loc rest-var))
+            (wt-decl rest-var rest-loc))))
     ;; Declare &key variables
     (do ((key keywords (cddddr key)))
         ((endp key))
