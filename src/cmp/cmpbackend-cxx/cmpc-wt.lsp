@@ -215,12 +215,16 @@
            (wt "ECL_SYM_VAL(cl_env_copy," var-loc ")")))
       (t (wt var-loc)))))
 
-(defun wt-lcl (lcl &optional type name)
-  (declare (ignore type))
+(defun wt-lcl (lcl var)
+  (declare (ignore var))
   (unless (numberp lcl)
     (baboon :format-control "wt-lcl: ~s NaN"
             :format-arguments (list lcl)))
-  (wt "v" lcl name))
+  (let* ((name (var-name var))
+         (cname (if (and name (symbol-package name))
+                    (lisp-to-c-name name)
+                    "")))
+    (wt "v" lcl cname)))
 
 (defun wt-lex (lex)
   (unless (consp lex)
