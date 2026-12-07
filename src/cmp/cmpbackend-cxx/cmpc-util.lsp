@@ -165,11 +165,7 @@
   (unless (local-var-p var)
     (baboon :format-control "next-lcl: allocating LCL for variable ~s (~s)."
             :format-arguments (list (var-name var) (var-kind var))))
-  (let* ((name (and var (var-name var)))
-         (cname (if (and name (symbol-package name))
-                    (lisp-to-c-name name)
-                    "")))
-    (list 'LCL (incf *lcl*) T cname)))
+  (list 'LCL (incf *lcl*) var))
 
 (defun next-temp ()
   (prog1 *temp*
