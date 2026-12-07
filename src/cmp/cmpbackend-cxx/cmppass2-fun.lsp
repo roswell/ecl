@@ -9,12 +9,12 @@
 
 (in-package #:compiler)
 
-(defun c2locals (c1form funs body labels ;; labels is T when deriving from labels
+(defun c2locals (c1form funs body labelsp
                  &aux
                    (*env* *env*)
                    (*inline-blocks* 0)
                    (*env-lvl* *env-lvl*))
-  (declare (ignore c1form labels))
+  (declare (ignore c1form labelsp))
   ;; create location for each function which is returned, either in lexical:
   (loop with env-grows = nil
         with closed-vars = '()
