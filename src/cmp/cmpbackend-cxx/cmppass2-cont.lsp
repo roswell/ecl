@@ -73,7 +73,7 @@
               (maybe-open-inline-block)
               (wt-nl "volatile cl_object env" (incf *env-lvl*)
                      " = env" env-lvl ";")))
-          (when (eq :OBJECT (var-kind tag-loc))
+          (when (eq :object (var-kind tag-loc))
             (setf (var-loc tag-loc) (next-lcl))
             (maybe-open-inline-block)
             (wt-nl "cl_object " tag-loc ";"))

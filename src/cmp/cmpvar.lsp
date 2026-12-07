@@ -180,7 +180,7 @@
       (setf (var-kind var)
             (if (plusp (var-ref var))
                 (lisp-type->host-type (var-type var))
-                :OBJECT)))))
+                :object)))))
 
 (defun unboxed-var-p (var)
   (not (eq (var-host-type var) :object)))

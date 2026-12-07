@@ -22,26 +22,24 @@
 ;;; Compiled code uses the following kinds of variables:
 ;;; 1. Vi, declared explicitely, either unboxed or not (*lcl*, next-lcl)
 ;;; 2. Ti, declared collectively, of type object, may be reused (*temp*, next-temp)
-;;; 4. lexi[j], for lexical variables in local functions
-;;; 5. CLVi, for lexical variables in closures
+;;; 3. lexi[j], for lexical variables in local functions
+;;; 4. CLVi, for lexical variables in closures
 
-(defvar *lcl* 0)                ; number of local variables
+(defvar *lcl*)               ; number of local variables
+(defvar *temp*)              ; number of temporary variables
+(defvar *max-temp*)          ; maximum *temp* reached
+(defvar *level*)             ; nesting level for local functions
+(defvar *lex*)               ; number of lexical variables in local functions
+(defvar *max-lex*)           ; maximum *lex* reached
+(defvar *env*)               ; number of variables in current form
+(defvar *max-env*)           ; maximum *env* in whole function
+(defvar *env-lvl*)           ; number of levels of environments
 
-(defvar *temp* 0)               ; number of temporary variables
-(defvar *max-temp* 0)           ; maximum *temp* reached
+(defvar *aux-closure*)       ; stack allocated closure needed for indirect calls
+(defvar *ihs-used-p*)        ; function must be registered in IHS?
 
-(defvar *level* 0)              ; nesting level for local functions
-
-(defvar *lex* 0)                ; number of lexical variables in local functions
-(defvar *max-lex* 0)            ; maximum *lex* reached
-
-(defvar *env* 0)                ; number of variables in current form
-(defvar *max-env* 0)            ; maximum *env* in whole function
-(defvar *env-lvl* 0)            ; number of levels of environments
-(defvar *aux-closure* nil)      ; stack allocated closure needed for indirect calls
-(defvar *ihs-used-p* nil)       ; function must be registered in IHS?
-
-(defvar *next-cfun* 0)          ; holds the last cfun used.
+;;; FIXME this variable is used (contrary to its name) in the first pass.
+(defvar *next-cfun*)         ; holds the last cfun used.
 
 ;;; *tail-recursion-info* holds NIL, if tail recursion is impossible.
 ;;; If possible, *tail-recursion-info* holds
@@ -117,7 +115,6 @@
 (defmacro with-cxx-env (() &body body)
   `(let ((*opened-c-braces* 0)
          (*inline-blocks* 0)
-         (*next-cfun* 0)
          (*inline-information*
            (ext:if-let ((r (machine-inline-information *machine*)))
              (si:copy-hash-table r)

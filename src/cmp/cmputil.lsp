@@ -63,6 +63,7 @@
                     (*undefined-vars* nil)
                     (*compile-time-too* nil)
                     (*clines-string-list* '())
+                    (*next-cfun* 0)
                     (si::*defun-inline-hook* 'maybe-install-inline-function)
                     (*machine* (or *machine* *default-machine*))
                     (*module* (make-module)))
