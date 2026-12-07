@@ -25,7 +25,7 @@
         (with-inline-blocks ()
           (open-inline-block)
           (when (eq :object (var-kind blk-var))
-            (setf (var-loc blk-var) (next-lcl))
+            (setf (var-loc blk-var) (next-lcl blk-var))
             (wt-nl "cl_object " blk-var ";"))
           (when (env-grows (var-ref-ccb blk-var))
             ;; var is referenced from a closure which may escape.
@@ -51,8 +51,8 @@
         (c2expr val))))
 
 
-(defun c2tagbody (c1form tag-loc body)
-  (declare (type var tag-loc)
+(defun c2tagbody (c1form tag-var body)
+  (declare (type var tag-var)
            (ignore c1form))
   (macrolet ((do-tags ((tag forms result) &body body)
                ;; Allocate labels.
@@ -60,30 +60,30 @@
                   (when (and (tag-p ,tag) (plusp (tag-ref ,tag)))
                     (setf (tag-jump ,tag) (next-label (tag-name ,tag)))
                     ,@body))))
-    (if (null (var-kind tag-loc))
+    (if (null (var-kind tag-var))
         ;; only local goto's
         (do-tags (tag body (c2tagbody-body body)))
         ;; some tag used non locally or inside an unwind-protect
         (let ((*env* *env*) (*env-lvl* *env-lvl*)
               (*lex* *lex*) (*lcl* *lcl*)
               (*inline-blocks* 0)
-              (env-grows (env-grows (var-ref-ccb tag-loc))))
+              (env-grows (env-grows (var-ref-ccb tag-var))))
           (when env-grows
             (let ((env-lvl *env-lvl*))
               (maybe-open-inline-block)
               (wt-nl "volatile cl_object env" (incf *env-lvl*)
                      " = env" env-lvl ";")))
-          (when (eq :object (var-kind tag-loc))
-            (setf (var-loc tag-loc) (next-lcl))
+          (when (eq :object (var-kind tag-var))
+            (setf (var-loc tag-var) (next-lcl tag-var))
             (maybe-open-inline-block)
-            (wt-nl "cl_object " tag-loc ";"))
-          (c2bind-loc tag-loc 'FRAME++)
-          (with-unwind-frame (tag-loc)
+            (wt-nl "cl_object " tag-var ";"))
+          (c2bind-loc tag-var 'FRAME++)
+          (with-unwind-frame (tag-var)
             (progn
               (do-tags (tag body nil)
                 (unwind-cond (tag-jump tag) :jump-eq
                              'VALUEZ  (tag-index tag)))
-              (when (var-ref-ccb tag-loc)
+              (when (var-ref-ccb tag-var)
                 (wt-nl "ecl_internal_error(\"GO found an inexistent tag\");")))
             (c2tagbody-body body))
           (close-inline-blocks)))))

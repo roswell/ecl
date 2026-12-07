@@ -28,7 +28,7 @@
                   (setq env-grows (var-ref-ccb var))))
                (otherwise
                 (maybe-open-inline-block)
-                (c2bind-loc var (next-lcl))
+                (c2bind-loc var (next-lcl var))
                 (wt-nl "cl_object " *volatile* var ";")))
         finally
            ;; if we have closed variables
@@ -178,7 +178,7 @@
   ;; can be unboxed, this will be a new LCL.
   ;; The bind step later will assign to such variable.
   (labels ((wt-decl (var)
-             (let ((lcl (next-lcl (var-name var))))
+             (let ((lcl (next-lcl var)))
                (wt-nl)
                (wt (host-type->c-name (var-host-type var)) " " *volatile* lcl ";")
                lcl))
