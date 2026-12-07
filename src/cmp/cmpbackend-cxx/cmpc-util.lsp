@@ -161,11 +161,12 @@
 (defun-cached lex-env-var-name (n) eql
   (format nil "lex~D" n))
 
-(defun next-lcl (&optional name)
-  (list 'LCL (incf *lcl*) T
-        (if (and name (symbol-package name))
-            (lisp-to-c-name name)
-            "")))
+(defun next-lcl (var)
+  (let* ((name (and var (var-name var)))
+         (cname (if (and name (symbol-package name))
+                    (lisp-to-c-name name)
+                    "")))
+    (list 'LCL (incf *lcl*) T cname)))
 
 (defun next-temp ()
   (prog1 *temp*

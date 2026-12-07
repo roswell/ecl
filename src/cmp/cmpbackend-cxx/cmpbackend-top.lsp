@@ -368,7 +368,7 @@ compatible variadic signature."
          (requireds (loop
                        repeat si::c-arguments-limit
                        for arg in (car lambda-list)
-                       collect (next-lcl (var-name arg)))))
+                       collect (next-lcl arg))))
     (setf (fun-required-lcls fun) requireds)
     (cond ((fun-exported fun)
            (wt-nl-h "ECL_DLLEXPORT cl_object " cfun "(")

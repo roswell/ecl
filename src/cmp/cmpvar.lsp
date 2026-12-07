@@ -49,7 +49,9 @@
     (setq host-type (if type (lisp-type->host-type type) :object)))
   (unless type
     (setq type 'T))
-  (make-var :kind host-type :type type :loc (next-lcl)))
+  (let ((var (make-var :kind host-type :type type)))
+    (setf (var-loc var) (next-lcl var))
+    var))
 
 (defun make-global-var (name &key
                                (type (or (si:get-sysprop name 'CMP-TYPE) t))
