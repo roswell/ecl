@@ -215,23 +215,18 @@
            (wt "ECL_SYM_VAL(cl_env_copy," var-loc ")")))
       (t (wt var-loc)))))
 
-(defun wt-lcl (lcl)
-  (unless (numberp lcl)
-    (baboon :format-control "wt-lcl: ~s NaN"
-            :format-arguments (list lcl)))
-  (wt "v" lcl))
-
-(defun wt-lcl-loc (lcl &optional type name)
+(defun wt-lcl (lcl &optional type name)
   (declare (ignore type))
   (unless (numberp lcl)
-    (baboon :format-control "wt-lcl-loc: ~s NaN"
+    (baboon :format-control "wt-lcl: ~s NaN"
             :format-arguments (list lcl)))
   (wt "v" lcl name))
 
 (defun wt-lex (lex)
-  (if (consp lex)
-      (wt "lex" (car lex) "[" (cdr lex) "]")
-      (wt-lcl lex)))
+  (unless (consp lex)
+    (baboon :format-control "wt-lex: ~s NaN"
+            :format-arguments (list lex)))
+  (wt "lex" (car lex) "[" (cdr lex) "]"))
 
 (defun wt-temp (temp)
   (wt "T" temp))
