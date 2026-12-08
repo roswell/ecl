@@ -170,6 +170,7 @@
     (coerce-loc . wt-coerce-loc)
 
     (temp . wt-temp)
+    (par . wt-par)
     (lcl . wt-lcl)
     (value . wt-value)
     (keyvars . wt-keyvars)

@@ -215,16 +215,27 @@
            (wt "ECL_SYM_VAL(cl_env_copy," var-loc ")")))
       (t (wt var-loc)))))
 
-(defun wt-lcl (lcl var)
+(defun wt-par (ndx var)
   (declare (ignore var))
-  (unless (numberp lcl)
-    (baboon :format-control "wt-lcl: ~s NaN"
-            :format-arguments (list lcl)))
+  (unless (numberp ndx)
+    (baboon :format-control "wt-par: ~s NaN"
+            :format-arguments (list ndx)))
   (let* ((name (var-name var))
          (cname (if (and name (symbol-package name))
                     (lisp-to-c-name name)
                     "")))
-    (wt "v" lcl cname)))
+    (wt "p" ndx cname)))
+
+(defun wt-lcl (ndx var)
+  (declare (ignore var))
+  (unless (numberp ndx)
+    (baboon :format-control "wt-lcl: ~s NaN"
+            :format-arguments (list ndx)))
+  (let* ((name (var-name var))
+         (cname (if (and name (symbol-package name))
+                    (lisp-to-c-name name)
+                    "")))
+    (wt "v" ndx cname)))
 
 (defun wt-lex (lex)
   (unless (consp lex)
