@@ -152,6 +152,9 @@
       (push narg args))
     (wt-call fun-c-name args nil env)))
 
+(defun wt-grow-env (env-lvl)
+  (wt-nl "env" env-lvl " = env" (1- env-lvl) ";"))
+
 
 ;;;
 ;;; FDEFINITION, MAKE-CLOSURE

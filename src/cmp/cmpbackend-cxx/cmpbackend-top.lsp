@@ -108,6 +108,15 @@
       (wt "T" i)
       (unless (= (1+ i) *max-temp*) (wt ", ")))
     (wt ";"))
+
+  (maphash (lambda (ctype locs)
+             (wt-nl (host-type->c-name ctype) " " *volatile*)
+             (loop for loc in locs
+                   for comma = "" then ", "
+                   do (wt comma loc)
+                   finally (wt ";")))
+           *all-lcl*)
+
   (when *ihs-used-p*
     (wt-nl "struct ecl_ihs_frame ihs;")
     (wt-nl "const cl_object _ecl_debug_env = ECL_NIL;"))
@@ -120,6 +129,10 @@
 
   (unless (and fun (eq (fun-closure fun) 'CLOSURE))
     (wt-nl "cl_object " *volatile* "env0 = ECL_NIL;"))
+
+  (when (plusp *max-env-lvl*)
+    (loop for i from 1 upto *max-env-lvl*
+          do (wt "cl_object " *volatile* "env" i ";")))
 
   (when (plusp *max-env*)
     ;; Closure structure has to be marked volatile or else GCC may
@@ -207,6 +220,7 @@
       (if (or (plusp *max-lex*)
               (plusp *max-temp*)
               (plusp *max-env*)
+              (plusp *lcl*)
               *ihs-used-p*)
           (with-inline-blocks ()
             (open-inline-block)

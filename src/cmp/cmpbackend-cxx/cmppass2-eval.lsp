@@ -25,7 +25,7 @@
   ;; the point where the next form will be compiled.
   (with-exit-label (*exit*)
     (let (;;(*lex* *lex*)
-          (*lcl* *lcl*)
+          ;;(*lcl* *lcl*)
           (*temp* *temp*))
       (c2expr form))))
 

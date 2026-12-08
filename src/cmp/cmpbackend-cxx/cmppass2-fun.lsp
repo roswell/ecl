@@ -10,43 +10,37 @@
 (in-package #:compiler)
 
 (defun c2locals (c1form funs body labelsp
-                 &aux
-                   (*env* *env*)
-                   (*inline-blocks* 0)
-                   (*env-lvl* *env-lvl*))
+                 &aux (*inline-blocks* 0))
   (declare (ignore c1form labelsp))
-  ;; create location for each function which is returned, either in lexical:
-  (loop with env-grows = nil
-        with closed-vars = '()
-        for fun in funs
-        for var = (fun-var fun)
-        when (plusp (var-ref var))
-          do (case (var-kind var)
-               ((lexical closure)
-                (push var closed-vars)
-                (unless env-grows
-                  (setq env-grows (var-ref-ccb var))))
-               (otherwise
-                (maybe-open-inline-block)
-                (c2bind-loc var (next-lcl var))
-                (wt-nl "cl_object " *volatile* var ";")))
-        finally
-           ;; if we have closed variables
-           (when (env-grows env-grows)
-             (maybe-open-inline-block)
-             (let ((env-lvl *env-lvl*))
-               (wt "cl_object " *volatile* "env" (incf *env-lvl*) " = env" env-lvl ";")))
-           ;; bind closed locations because of possible circularities
-           (loop for var in closed-vars
-                 do (c2bind-loc var *vv-nil*)))
-  ;; create the functions:
-  (map nil #'update-function-env funs)
-  ;; - then assign to it
-  (loop for fun in funs
-        for var = (fun-var fun)
-        when (plusp (var-ref var))
-          do (set-loc var (list 'MAKE-CCLOSURE fun)))
-  (c2expr body)
+  (with-lexical-scope ()
+    ;; create location for each function which is returned, either in lexical:
+    (loop with env-grows = nil
+          with closed-vars = '()
+          for fun in funs
+          for var = (fun-var fun)
+          when (plusp (var-ref var))
+            do (case (var-kind var)
+                 ((lexical closure)
+                  (push var closed-vars)
+                  (unless env-grows
+                    (setq env-grows (var-ref-ccb var))))
+                 (otherwise
+                  (c2bind-loc var (next-lcl var))))
+          finally
+             ;; if we have closed variables
+             (when (env-grows env-grows)
+               (wt-grow-env (next-env-lvl)))
+             ;; bind closed locations because of possible circularities
+             (loop for var in closed-vars
+                   do (c2bind-loc var *vv-nil*)))
+    ;; create the functions:
+    (map nil #'update-function-env funs)
+    ;; - then assign to it
+    (loop for fun in funs
+          for var = (fun-var fun)
+          when (plusp (var-ref var))
+            do (set-loc var (list 'MAKE-CCLOSURE fun)))
+    (c2expr body))
   (close-inline-blocks))
 
 (defun update-function-env (fun)
@@ -177,18 +171,13 @@
   ;; For optional and keyword parameters, and lexical variables which
   ;; can be unboxed, this will be a new LCL.
   ;; The bind step later will assign to such variable.
-  (labels ((wt-decl (var lcl)
-             (wt-nl (host-type->c-name (var-host-type var)) " " *volatile* lcl ";"))
-           (do-decl (var)
-             (when (local-var-p var) ; no LCL needed for SPECIAL or LEX
-               (let ((loc (next-lcl var)))
-                 (setf (var-loc var) loc)
-                 (wt-decl var loc)
-                 loc))))
+  (flet ((vlet (var)
+           (when (local-var-p var) ; no LCL needed for SPECIAL or LEX
+             (setf (var-loc var) (next-lcl var)))))
     ;; Declare unboxed required arguments
     (loop for var in requireds
           when (or (unboxed-var-p var) c-compatible-variadic-signature)
-            do (do-decl var))
+            do (vlet var))
     ;; dont create rest or varargs if not used
     (when (and rest (< (var-ref rest) 1)
                (not (eq (var-kind rest) 'SPECIAL)))
@@ -197,20 +186,21 @@
     ;; Declare &optional variables
     (do ((opt optionals (cdddr opt)))
         ((endp opt))
-      (do-decl (first opt))
-      (when (third opt) (do-decl (third opt))))
+      (vlet (first opt))
+      (when (third opt)
+        (vlet (third opt))))
     ;; Declare &rest variables
     (when rest
       (if (local-var-p rest)
-          (setf rest-loc (do-decl rest))
+          (setf rest-loc (vlet rest))
           (let ((rest-var (make-lcl-var)))
-            (setf rest-loc (var-loc rest-var))
-            (wt-decl rest-var rest-loc))))
+            (setf rest-loc (var-loc rest-var)))))
     ;; Declare &key variables
     (do ((key keywords (cddddr key)))
         ((endp key))
-      (do-decl (second key))
-      (when (fourth key) (do-decl (fourth key)))))
+      (vlet (second key))
+      (when (fourth key)
+        (vlet (fourth key)))))
 
   ;; Declare and assign the variable arguments pointer
   (when varargs

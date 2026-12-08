@@ -48,8 +48,7 @@
   ;;   - A host type (:OBJECT, :FIXNUM, :INT, :CHAR, ...)
   ;;   - A lisp type (T, INTEGER, STRING, CHARACTER, ...))
   ;;
-  (loop with block-opened = nil
-        for loc in inlined-args
+  (loop for loc in inlined-args
         for type in types
         for i from 0
         for host-type = (lisp-type->host-type type)
@@ -57,12 +56,7 @@
         (if (and (member i args-to-be-saved :test #'eql)
                  (not (loc-movable-p loc)))
             (let ((lcl (make-lcl-var :host-type host-type)))
-              (wt-nl)
-              (unless block-opened
-                (setf block-opened t)
-                (open-inline-block))
-              (wt (host-type->c-name host-type) " " lcl "= "
-                  (coerce-loc host-type loc) ";")
+              (wt-nl lcl "= " (coerce-loc host-type loc) ";")
               lcl)
             (coerce-loc host-type loc))))
 
@@ -79,11 +73,7 @@
 (defun make-inlined-temp-var (lisp-type host-type)
   (if (eq host-type :object)
       (make-temp-var lisp-type)
-      (let ((var (make-lcl-var :host-type host-type
-                               :type lisp-type)))
-        (open-inline-block)
-        (wt-nl (host-type->c-name host-type) " " var ";")
-        var)))
+      (make-lcl-var :host-type host-type :type lisp-type)))
 
 (defun emit-inlined-temp-var (form lisp-type host-type)
   (let ((*destination* (make-inlined-temp-var lisp-type host-type)))
