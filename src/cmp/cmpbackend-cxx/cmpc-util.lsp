@@ -20,11 +20,13 @@
     #-complex-float nil)
 
 ;;; Compiled code uses the following kinds of variables:
-;;; 1. Vi, declared explicitely, either unboxed or not (*lcl*, next-lcl)
-;;; 2. Ti, declared collectively, of type object, may be reused (*temp*, next-temp)
-;;; 3. lexi[j], for lexical variables in local functions
-;;; 4. CLVi, for lexical variables in closures
+;;; 1. Pi, declared in the function header, always of type object
+;;; 2. Vi, declared explicitely, either unboxed or not (*lcl*, next-lcl)
+;;; 3. Ti, declared collectively, of type object, may be reused (*temp*, next-temp)
+;;; 4. lexi[j], for lexical variables in local functions
+;;; 5. CLVi, for lexical variables in closures
 
+(defvar *par*)               ; number of explicit parameters
 (defvar *lcl*)               ; number of local variables
 (defvar *temp*)              ; number of temporary variables
 (defvar *max-temp*)          ; maximum *temp* reached
@@ -131,7 +133,8 @@
 ;;; Block IR creation environment.
 ;;; FIXME Still mixed with CXX bits. Clean this up while separating the backend.
 (defmacro with-bir-env ((&key env level volatile) &body body)
-  `(let* ((*lcl* 0)
+  `(let* ((*par* 0)
+          (*lcl* 0)
           (*temp* 0)
           (*max-temp* 0)
           (*lex* 0)
@@ -166,6 +169,14 @@
     (baboon :format-control "next-lcl: allocating LCL for variable ~s (~s)."
             :format-arguments (list (var-name var) (var-kind var))))
   (list 'LCL (incf *lcl*) var))
+
+;;; Parameters are declared in the function header. Otherwise they are no
+;;; different from local variables.
+(defun next-par (var)
+  (unless (eq (local-var-p var) :object)
+    (baboon :format-control "next-par: allocating PAR for variable ~s (~s)."
+            :format-arguments (list (var-name var) (var-kind var))))
+  (list 'PAR (incf *par*) var))
 
 (defun next-temp ()
   (prog1 *temp*

@@ -65,6 +65,7 @@
                              ((lisp-type-p type) type)
                              (t (host-type->lisp-type type)))))
        (BIND (var-type (second loc)))
+       (PAR  (var-type (third  loc)))
        (LCL  (var-type (third  loc)))
        (THE (second loc))
        (CALL-NORMAL (fourth loc))
@@ -89,6 +90,7 @@
                              ((lisp-type-p type) (lisp-type->host-type type))
                              (t type))))
        (BIND (var-host-type (second loc)))
+       (PAR  (var-host-type (third  loc)))
        (LCL  (var-host-type (third  loc)))
        ((JUMP-TRUE JUMP-FALSE) :bool)
        (THE (loc-host-type (third loc)))
@@ -137,6 +139,7 @@
 ;;;     ( VALUE i )                     VALUES(i)
 ;;;     ( VV vv-index )
 ;;;     ( VV-temp vv-index )
+;;;     ( PAR lcl [host-type]) local variable, type unboxed
 ;;;     ( LCL lcl [host-type]) local variable, type unboxed
 ;;;     ( TEMP temp )                   local variable, type object
 ;;;     ( FRAME ndx )                   variable in local frame stack

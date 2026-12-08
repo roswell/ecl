@@ -13,8 +13,8 @@
 ;;; bind takes care of setting var-loc.
 
 (defun bind (loc var)
-  ;; loc can be either (LCL n), 'VA-ARGS, (KEYVARS n), (CAR n),
-  ;; a constant, or (VAR var) from a let binding. ; ccb
+  ;; LOC can be either (PAR n), (LCL n), 'VA-ARGS, (KEYVARS n), (CAR n), a
+  ;; constant, or (VAR var) from a let binding. ; ccb
   (declare (type var var))
   (case (var-kind var)
     ((SPECIAL GLOBAL)
@@ -53,7 +53,7 @@
             ;; check they are not the same
             (unless (equal (var-loc var) loc)
               (wt-nl var " = " (coerce-loc (var-host-type var) loc) ";")))
-           ((and (consp loc) (eql (car loc) 'LCL))
+           ((and (consp loc) (member (car loc) '(LCL PAR)))
             ;; set location for lambda list requireds
             (setf (var-loc var) loc))
            (t

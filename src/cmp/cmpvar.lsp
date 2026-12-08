@@ -44,6 +44,12 @@
         (push var (fun-local-vars *current-function*))))
     var))
 
+;;; Function parameter. Declared in the function signature, always :OBJECT.
+(defun make-par-var ()
+  (let ((var (make-var :kind :object :type 'T)))
+    (setf (var-loc var) (next-par var))
+    var))
+
 (defun make-lcl-var (&key host-type (type 'T))
   (unless host-type
     (setq host-type (if type (lisp-type->host-type type) :object)))

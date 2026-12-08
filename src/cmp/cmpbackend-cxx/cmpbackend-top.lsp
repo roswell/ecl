@@ -244,14 +244,20 @@
   (let* ((comma "")
          (lambda-expr (fun-lambda fun))
          (lambda-list (c1form-arg 0 lambda-expr))
+         ;; Required LCLs are parameters that are declared in the function
+         ;; signature. When the variable type agrees, then we can set its
+         ;; location directly to the parameter, otherwise the parameter is a
+         ;; separate variable that is coerced to the unboxed type.
          (required-lcls (when (null omit-requireds)
                           (loop
                             repeat si::c-arguments-limit
                             for arg in (car lambda-list)
                             if (eq (local-var-p arg) :object)
-                              collect (setf (var-loc arg) (next-lcl arg))
+                              ;; Variable directly bound to the parameter.
+                              collect (setf (var-loc arg) (next-par arg))
                             else
-                              collect (var-loc (make-lcl-var))))))
+                              ;; Variable is bound to (COERCE parameter).
+                              collect (var-loc (make-par-var))))))
     (setf (fun-required-lcls fun) required-lcls)
     (cond ((fun-exported fun)
            (wt-nl-h "ECL_DLLEXPORT cl_object " cfun "(")
