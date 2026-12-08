@@ -227,10 +227,7 @@
 
     ;; Otherwise we have to set up variables for holding the output.
     (flet ((make-output-var (type)
-             (let ((var (make-lcl-var :host-type type)))
-               (wt-nl (host-type->c-name type) " " var ";")
-               var)))
-      (open-inline-block)
+             (make-lcl-var :host-type type)))
       (let ((output-vars (mapcar #'make-output-var output-host-type)))
         (wt-c-inline-loc output-host-type c-expression coerced-arguments side-effects output-vars)
         (cond ((= (length output-vars) 1)

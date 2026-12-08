@@ -58,80 +58,68 @@
   (wt-nl "ihs.lcl_env = _ecl_debug_env;"))
 
 (defun c2let* (c1form vars forms body
-               &aux
-               (*volatile* (c1form-volatile* c1form))
-               (*unwind-exit* *unwind-exit*)
-               (*env* *env*)
-               (*env-lvl* *env-lvl*)
-               (useful-vars '()))
-  ;; Replace read-only variables when it is worth doing it.
-  (loop for var in vars
-        for rest-forms on (append forms (list body))
-        for form = (first rest-forms)
-        unless (let-replaceable-var-ref-p var form rest-forms)
-          collect var into used-vars
-          and collect form into used-forms
-        finally (setf vars used-vars forms used-forms))
-  ;; Emit C definitions of local variables
-  (open-inline-block)
-  (dolist (var vars)
-    (declare (type var var))
-    (ext:when-let ((kind (local-var-p var)))
-      (when (useful-var-p var)
-        (c2bind-loc var (next-lcl var))
-        (wt-nl (host-type->c-name kind) " " *volatile* var ";")
-        (push var useful-vars))))
-  ;; Create closure bindings for closed-over variables
-  (when (env-grows (some #'var-ref-ccb vars))
-    (let ((env-lvl *env-lvl*))
-      (wt-nl *volatile* "cl_object env" (incf *env-lvl*) " = env" env-lvl ";")))
-  ;; Assign values
-  (loop for form in forms
-        for var in vars
-        do (cond
-             ((not (useful-var-p var))
-              (let ((*destination* 'TRASH))
-                (c2expr* form)))
-             ((local-var-p var)
-              (let ((*destination* var))
-                (c2expr* form)))
-             (t
-              (c2bind-init var form))))
-  ;; Optionally register the variables with the IHS frame for debugging
-  (ext:if-let ((debug-vars (debug-lexical-env-vars (reverse useful-vars))))
-    (let ((*unwind-exit* (list* 'IHS-ENV*unwind-exit*)))
-      (push-let-debug-lexical-env debug-vars)
-      (c2expr body)
-      (pop-let-debug-lexical-env))
-    (c2expr body))
-  (close-inline-block))
-
-(defun c2multiple-value-bind (c1form vars init-form body)
-  (declare (ignore c1form))
-  (let* ((*unwind-exit* *unwind-exit*)
-         (*env-lvl* *env-lvl*)
-         (*env* *env*)
-         (*lcl* *lcl*))
-    ;; 1) For all variables which are not special and do not belong to a
-    ;;    closure, make a local C variable.
-    (open-inline-block)
+               &aux (useful-vars '())
+                    (*volatile* (c1form-volatile* c1form))
+                    (*unwind-exit* *unwind-exit*))
+  (with-lexical-scope ()
+    ;; Replace read-only variables when it is worth doing it.
+    (loop for var in vars
+          for rest-forms on (append forms (list body))
+          for form = (first rest-forms)
+          unless (let-replaceable-var-ref-p var form rest-forms)
+            collect var into used-vars
+            and collect form into used-forms
+          finally (setf vars used-vars forms used-forms))
+    ;; Emit C definitions of local variables
     (dolist (var vars)
       (declare (type var var))
       (ext:when-let ((kind (local-var-p var)))
         (when (useful-var-p var)
           (c2bind-loc var (next-lcl var))
-          (wt-nl (host-type->c-name kind) " " *volatile* var ";"))))
+          (push var useful-vars))))
+    ;; Create closure bindings for closed-over variables
+    (when (env-grows (some #'var-ref-ccb vars))
+      (wt-grow-env (next-env-lvl)))
+    ;; Assign values
+    (loop for form in forms
+          for var in vars
+          do (cond
+               ((not (useful-var-p var))
+                (let ((*destination* 'TRASH))
+                  (c2expr* form)))
+               ((local-var-p var)
+                (let ((*destination* var))
+                  (c2expr* form)))
+               (t
+                (c2bind-init var form))))
+    ;; Optionally register the variables with the IHS frame for debugging
+    (ext:if-let ((debug-vars (debug-lexical-env-vars (reverse useful-vars))))
+      (let ((*unwind-exit* (list* 'IHS-ENV*unwind-exit*)))
+        (push-let-debug-lexical-env debug-vars)
+        (c2expr body)
+        (pop-let-debug-lexical-env))
+      (c2expr body))))
+
+(defun c2multiple-value-bind (c1form vars init-form body
+                              &aux (*unwind-exit* *unwind-exit*))
+  (declare (ignore c1form))
+  (with-lexical-scope ()
+    ;; 1) For all variables which are not special and do not belong to a
+    ;;    closure, make a local C variable.
+    (dolist (var vars)
+      (declare (type var var))
+      (ext:when-let ((kind (local-var-p var)))
+        (when (useful-var-p var)
+          (setf (var-loc var) (next-lcl var)))))
     ;; 2) If there are closure variables, set up an environment.
     (when (env-grows (some #'var-ref-ccb vars))
-      (let ((env-lvl *env-lvl*))
-        (wt-nl "volatile cl_object env" (incf *env-lvl*) " = env" env-lvl ";")))
+      (wt-grow-env (next-env-lvl)))
     ;; 3) Assign the values to the variables, compiling the form and binding the
     ;;    variables in the process.
     (do-m-v-setq vars init-form t)
     ;; 4) Compile the body. If there are bindings of special variables, these
     ;;    bindings are undone here.
-    (c2expr body)
-    (close-inline-block)))
+    (c2expr body)))
 
 (defun c2location (c1form loc)
   (unwind-exit (precise-loc-lisp-type loc (c1form-primary-type c1form))))
@@ -156,24 +144,19 @@
 
 (defun c2progv (c1form symbols values body)
   (declare (ignore c1form))
-  (let* ((*lcl* *lcl*)
-         (sym-loc (make-lcl-var))
-         (val-loc (make-lcl-var))
-         (idx-loc (make-lcl-var :host-type :cl-index))
-         (bds-marker (var-loc idx-loc)))
-    (open-inline-block)
-    (wt-nl "cl_object " sym-loc ", " val-loc "; cl_index " idx-loc ";")
-    (let ((*destination* sym-loc)) (c2expr* symbols))
-    (let ((*destination* val-loc)) (c2expr* values))
-    (let ((*unwind-exit* (list* bds-marker *unwind-exit*)))
-      (wt-nl idx-loc " = ecl_progv(cl_env_copy, " sym-loc ", " val-loc ");")
-      (c2expr body))
-    (close-inline-block)))
+  (with-lexical-scope ()
+    (let* ((sym-loc (make-lcl-var))
+           (val-loc (make-lcl-var))
+           (idx-loc (make-lcl-var :host-type :cl-index)))
+      (let ((*destination* sym-loc)) (c2expr* symbols))
+      (let ((*destination* val-loc)) (c2expr* values))
+      (let ((*unwind-exit* (list* (var-loc idx-loc) *unwind-exit*)))
+        (wt-nl idx-loc " = ecl_progv(cl_env_copy, " sym-loc ", " val-loc ");")
+        (c2expr body)))))
 
 (defun c2psetq (c1form vrefs forms &aux (saves nil))
   (declare (ignore c1form))
-  ;; similar to inline-args
-  (with-inline-blocks ()
+  (with-lexical-scope ()
     (loop for var in vrefs
           for (form . rest-forms) on forms
           do (if (or (var-changed-in-form-list var rest-forms)
@@ -225,16 +208,13 @@
       (c2expr* form))
     ;; At least we always have NIL value0
     (setf min-values (max 1 min-values))
-    (let* ((*lcl* *lcl*)
-           (useful-extra-vars (some #'useful-var-p (nthcdr min-values vars)))
+    (let* ((useful-extra-vars (some #'useful-var-p (nthcdr min-values vars)))
+           ;; Make a temporary variable that stores VALUES[i] or ECL_NIL.
            (tmp (make-lcl-var))
+           ;; Make a copy of env->nvalues before assigning to any variables
            (nr (make-lcl-var :type :int)))
-      (open-inline-block)
       (when useful-extra-vars
-        ;; Make a temporary variable that stores VALUES[i] or ECL_NIL.
-        (wt-nl "cl_object " tmp ";")
-        ;; Make a copy of env->nvalues before assigning to any variables
-        (wt-nl "const int " nr " = cl_env_copy->nvalues;"))
+        (wt-nl nr " = cl_env_copy->nvalues;"))
       ;; We know that at least MIN-VALUES variables will get a value.
       ;; VARS without a value are initialized to NIL (#VALS < #VARS).
       (loop for v in vars
@@ -245,10 +225,10 @@
                   (bind-or-set loc v use-bind))
                  ((useful-var-p v)
                   (wt-nl tmp " = (" nr "<=" i ")? ECL_NIL : " loc ";")
-                  (bind-or-set tmp v use-bind))))
-      (close-inline-block))
+                  (bind-or-set tmp v use-bind)))))
     'VALUE0))
 
 (defun c2multiple-value-setq (c1form vars form)
   (declare (ignore c1form))
-  (unwind-exit (do-m-v-setq vars form nil)))
+  (unwind-exit (with-lexical-scope ()
+                 (do-m-v-setq vars form nil))))

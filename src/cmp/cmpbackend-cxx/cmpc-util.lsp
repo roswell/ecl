@@ -28,6 +28,7 @@
 
 (defvar *par*)               ; number of explicit parameters
 (defvar *lcl*)               ; number of local variables
+(defvar *all-lcl*)           ; a list of all ECLs in the current context
 (defvar *temp*)              ; number of temporary variables
 (defvar *max-temp*)          ; maximum *temp* reached
 (defvar *level*)             ; nesting level for local functions
@@ -36,6 +37,7 @@
 (defvar *env*)               ; number of variables in current form
 (defvar *max-env*)           ; maximum *env* in whole function
 (defvar *env-lvl*)           ; number of levels of environments
+(defvar *max-env-lvl*)       ; maximal number of levels of environments
 
 (defvar *aux-closure*)       ; stack allocated closure needed for indirect calls
 (defvar *ihs-used-p*)        ; function must be registered in IHS?
@@ -135,11 +137,13 @@
 (defmacro with-bir-env ((&key env level volatile) &body body)
   `(let* ((*par* 0)
           (*lcl* 0)
+          (*all-lcl* (make-hash-table))
           (*temp* 0)
           (*max-temp* 0)
           (*lex* 0)
           (*max-lex* 0)
           (*env-lvl* 0)
+          (*max-env-lvl* 0)
           (*env* ,env)
           (*max-env* *env*)
           (*level* ,level)
@@ -164,11 +168,17 @@
 (defun-cached lex-env-var-name (n) eql
   (format nil "lex~D" n))
 
+;;; LCL variables are hoisted in the function prologue. That does not change the
+;;; local variable retention, because even unhoisted locals do not disappear
+;;; from the stack. To avoid increasing the frame size, we reuse locals.
+
 (defun next-lcl (var)
   (unless (local-var-p var)
     (baboon :format-control "next-lcl: allocating LCL for variable ~s (~s)."
             :format-arguments (list (var-name var) (var-kind var))))
-  (list 'LCL (incf *lcl*) var))
+  (let ((loc (list 'LCL (incf *lcl*) var)))
+    (push loc (gethash (var-host-type var) *all-lcl*))
+    loc))
 
 ;;; Parameters are declared in the function header. Otherwise they are no
 ;;; different from local variables.
@@ -193,6 +203,10 @@
     (incf *env*)
     (setq *max-env* (max *env* *max-env*))))
 
+(defun next-env-lvl ()
+  (prog1 (incf *env-lvl*)
+    (setq *max-env-lvl* (max *max-env-lvl* *env-lvl*))))
+
 (defun env-grows (possibily)
   ;; if additional closure variables are introduced and this is not
   ;; last form, we must use a new env.
@@ -208,13 +222,21 @@
   (let ((code (incf *next-cfun*)))
     (format nil prefix code (lisp-to-c-name lisp-name))))
 
+;;; The macro WITH-LEXICAL-SCOPE is used by callers to estabilish a scope where
+;;; newly created can be reused after the block ends.
+(defmacro with-lexical-scope (() &body body)
+  `(let ((*temp* *temp*)
+         (*env-lvl* *env-lvl*)
+         (*env* *env*)
+         (*lex* *lex*))
+     ,@body))
+
 ;;; The macro WITH-INLINE-BLOCKS is used by callers who may optionally need to
 ;;; introduce inner lexical scope to create variables. Most notably it is used
 ;;; for temporary variables that are bound to local evaluation results.
 (defmacro with-inline-blocks (() &body body)
   `(let ((*inline-blocks* 0)
-         (*temp* *temp*)
-         (*lcl* *lcl*))
+         (*temp* *temp*))
      ,@body
      (close-inline-blocks)))
 

@@ -20,22 +20,17 @@
   (setf (blk-exit blk) *exit*
         (blk-destination blk) *destination*)
   (if (plusp (var-ref blk-var))
-      (let ((*env* *env*)
-            (*env-lvl* *env-lvl*)
-            (*lex* *lex*))
-        (with-inline-blocks ()
-          (when (eq :object (var-kind blk-var))
-            (setf (var-loc blk-var) (next-lcl blk-var))
-            (maybe-open-inline-block)
-            (wt-nl "cl_object " blk-var ";"))
-          (when (env-grows (var-ref-ccb blk-var))
-            ;; var is referenced from a closure which may escape.
-            (let ((env-lvl *env-lvl*))
-              (wt-nl "cl_object " *volatile* "env" (incf *env-lvl*) " = env" env-lvl ";")))
-          (c2bind-loc blk-var 'FRAME++)
-          (with-unwind-frame (blk-var)
-              (unwind-exit 'VALUEZ)
-            (c2expr body))))
+      (with-lexical-scope ()
+        (cond
+          ((eq :object (var-kind blk-var))
+           (setf (var-loc blk-var) (next-lcl blk-var)))
+          ((env-grows (var-ref-ccb blk-var))
+           ;; var is referenced from a closure which may escape.
+           (wt-grow-env (next-env-lvl))))
+        (c2bind-loc blk-var 'FRAME++)
+        (with-unwind-frame (blk-var)
+            (unwind-exit 'VALUEZ)
+          (c2expr body)))
       (c2expr body)))
 
 (defun c2return-from (c1form blk nonlocal val)
@@ -63,27 +58,21 @@
         ;; only local goto's
         (do-tags (tag body (c2tagbody-body body)))
         ;; some tag used non locally or inside an unwind-protect
-        (with-inline-blocks ()
-          (let ((*env* *env*)
-                (*env-lvl* *env-lvl*)
-                (*lex* *lex*))
-            (when (eq :object (var-kind tag-var))
-              (setf (var-loc tag-var) (next-lcl tag-var))
-              (maybe-open-inline-block)
-              (wt-nl "cl_object " tag-var ";"))
-            (when (env-grows (var-ref-ccb tag-var))
-              (let ((env-lvl *env-lvl*))
-                (maybe-open-inline-block)
-                (wt-nl "volatile cl_object env" (incf *env-lvl*) " = env" env-lvl ";")))
-            (c2bind-loc tag-var 'FRAME++)
-            (with-unwind-frame (tag-var)
-                (progn
-                  (do-tags (tag body nil)
-                    (unwind-cond (tag-jump tag) :jump-eq
-                                 'VALUEZ  (tag-index tag)))
-                  (when (var-ref-ccb tag-var)
-                    (wt-nl "ecl_internal_error(\"GO found an inexistent tag\");")))
-              (c2tagbody-body body)))))))
+        (with-lexical-scope ()
+          (cond
+            ((eq :object (var-kind tag-var))
+             (setf (var-loc tag-var) (next-lcl tag-var)))
+            ((env-grows (var-ref-ccb tag-var))
+             (wt-grow-env (next-env-lvl))))
+          (c2bind-loc tag-var 'FRAME++)
+          (with-unwind-frame (tag-var)
+              (progn
+                (do-tags (tag body nil)
+                  (unwind-cond (tag-jump tag) :jump-eq
+                               'VALUEZ  (tag-index tag)))
+                (when (var-ref-ccb tag-var)
+                  (wt-nl "ecl_internal_error(\"GO found an inexistent tag\");")))
+            (c2tagbody-body body))))))
 
 (defun c2tagbody-body (body)
   ;;; INV: BODY is a list of tags and forms. We have processed the body
