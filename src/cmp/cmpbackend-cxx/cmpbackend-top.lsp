@@ -188,6 +188,158 @@
     ;; environments. Then we emit functions before top level forms.
     (wt-nl-close-many-braces 0)))
 
+;;; Functions
+(defun t3function (fun)
+  (declare (type fun fun))
+  ;; Compiler note about compiling this function
+  (when *compile-print*
+    (ext:when-let ((name (or (fun-name fun) (fun-description fun))))
+      (format t "~&;;; Emitting code for ~s.~%" name)))
+  (with-c1form-env (lambda-expr (fun-lambda fun))
+    (let ((*tail-recursion-info* fun)
+          (*tail-recursion-mark* nil))
+      (with-bir-env (:env (fun-env fun)
+                     :level (fun-lexical-levels fun)
+                     :volatile (c1form-volatile* lambda-expr))
+        (setf (fun-bir fun) *bir*)
+        (t3function-declaration fun)
+        (wt-nl-open-brace)
+        (let ((body (t3function-body fun)))
+          (wt-function-locals (fun-closure fun))
+          (wt-nl "const cl_env_ptr cl_env_copy = ecl_process_env();")
+          (when (eq (fun-closure fun) 'CLOSURE)
+            (wt-nl "cl_object " *volatile* "env0 = cl_env_copy->function->cclosure.env;"))
+          (wt-nl "cl_object " *volatile* "value0;")
+          (when (policy-check-stack-overflow)
+            (wt-nl "ecl_cs_check(cl_env_copy,value0);"))
+          (when (eq (fun-closure fun) 'CLOSURE)
+            (t3function-closure-scan fun))
+          (write-sequence body *compiler-output1*)
+          (wt-nl-close-many-braces 0))
+        (when (fun-variadic-entrypoint fun)
+          (t3function-variadic-entrypoint fun))))))
+
+(defun t3function-header (fun cfun needs-narg &optional omit-requireds)
+  (let* ((comma "")
+         (lambda-expr (fun-lambda fun))
+         (lambda-list (c1form-arg 0 lambda-expr))
+         (required-lcls (when (null omit-requireds)
+                          (loop
+                            repeat si::c-arguments-limit
+                            for arg in (car lambda-list)
+                            if (eq (local-var-p arg) :object)
+                              collect (setf (var-loc arg) (next-lcl arg))
+                            else
+                              collect (var-loc (make-lcl-var))))))
+    (setf (fun-required-lcls fun) required-lcls)
+    (cond ((fun-exported fun)
+           (wt-nl-h "ECL_DLLEXPORT cl_object " cfun "(")
+           (wt-nl "cl_object " cfun "("))
+          (t
+           (wt-nl-h "static cl_object " cfun "(")
+           (wt-nl "static cl_object " cfun "(")))
+    (when needs-narg
+      (wt-h *volatile* "cl_narg")
+      (wt *volatile* "cl_narg narg")
+      (setf comma ", "))
+    (dotimes (n (fun-lexical-levels fun))
+      (wt-h comma "volatile cl_object  *")
+      (wt comma "volatile cl_object *lex" n)
+      (setf comma ", "))
+    (dolist (lcl required-lcls)
+      (wt-h comma "cl_object " *volatile*)
+      (wt comma "cl_object " *volatile* lcl)
+      (setf comma ", "))
+    (when needs-narg
+      (wt-h ", ...")
+      (wt ", ..."))
+    (wt-h ");")
+    (wt ")")))
+
+(defun t3function-declaration (fun)
+  (declare (type fun fun))
+  (wt-comment-nl (cond ((fun-global fun) "function definition for ~a")
+                       ((eq (fun-closure fun) 'CLOSURE) "closure ~a")
+                       (t "local function ~a"))
+                 (or (fun-name fun) (fun-description fun) 'CLOSURE))
+  (let* ((lambda-expr (fun-lambda fun))
+         (cmp-env (c1form-env lambda-expr)))
+    (wt-comment-nl "optimize speed ~D, debug ~D, space ~D, safety ~D "
+                   (cmp-env-optimization 'speed cmp-env)
+                   (cmp-env-optimization 'debug cmp-env)
+                   (cmp-env-optimization 'space cmp-env)
+                   (cmp-env-optimization 'safety cmp-env))
+    (t3function-header fun (fun-cfun fun) (fun-needs-narg fun)
+                       (fun-c-compatible-variadic-signature fun)))
+  t)
+
+(defun t3function-body (fun)
+  (let ((string (make-array 2048 :element-type 'character
+                                 :adjustable t
+                                 :fill-pointer 0)))
+    (with-output-to-string (*compiler-output1* string)
+      (let ((lambda-expr (fun-lambda fun)))
+        (c2lambda-expr fun
+                       (c1form-arg 0 lambda-expr)
+                       (c1form-arg 2 lambda-expr))))
+    string))
+
+(defun t3function-closure-scan (fun)
+  (let ((clv-used (fun-closure-variables fun)))
+    (wt-nl "/* Scanning closure data ... */")
+    (do ((n (1- (fun-env fun)) (1- n))
+         (bs clv-used)
+         (first t))
+        ((or (minusp n) (null bs)))
+      (wt-nl "CLV" n)
+      (if first
+          (progn (wt " = env0;") (setf first nil))
+          (wt " = _ecl_cdr(CLV" (1+ n) ");"))
+      (when (= n (var-loc (first bs)))
+        (wt-comment (var-name (first clv-used)))
+        (pop clv-used)))
+    (wt-nl-open-brace)
+    (wt " /* ... closure scanning finished */")))
+
+;;; Helpers
+
+(defun fun-c-compatible-variadic-signature (fun)
+  ;; Returns true if we need to generate a signature of the form
+  ;; `cl_object f(cl_narg narg, ...)`
+  (and *c-compatible-variadic-dispatch*
+       (fun-needs-narg fun)
+       ;; local functions or lexical closures are never called via a
+       ;; function pointer
+       (not (eq (fun-closure fun) 'LEXICAL))
+       (not (fun-no-entry fun))
+       ;; exported functions need to keep their signature to not break
+       ;; the external API
+       (not (fun-exported fun))))
+
+(defun fun-closure-variables (fun)
+  (sort (remove-if
+         #'(lambda (x)
+             (or
+              ;; non closure variable
+              (not (ref-ref-ccb x))
+              ;; special variable
+              (eq (var-kind x) 'special)
+              ;; not actually referenced
+              (and (not (var-referenced-in-form x (fun-lambda fun)))
+                   (not (var-changed-in-form x (fun-lambda fun))))
+              ;; parameter of this closure
+              ;; (not yet bound, therefore var-loc is OBJECT)
+              (eq (var-loc x) 'OBJECT)))
+         (fun-referenced-vars fun))
+        #'>
+        :key #'var-loc))
+
+(defun fun-lexical-levels (fun)
+  (if (eq (fun-closure fun) 'LEXICAL)
+      (fun-level fun)
+      0))
+
+;;; Callbacks
 (defun t3callback (cbk)
   (with-bir-env (:env 0 :level 0 :volatile "volatile ")
     (setf (cbk-bir cbk) *bir*)
@@ -240,60 +392,6 @@
           (when return-p
             (set-loc `(ffi-data-ref "output" ,return-type-code) "aux")
             (wt-nl "return output;")))))))
-
-(defun t3function (fun)
-  (declare (type fun fun))
-  ;; Compiler note about compiling this function
-  (when *compile-print*
-    (ext:when-let ((name (or (fun-name fun) (fun-description fun))))
-      (format t "~&;;; Emitting code for ~s.~%" name)))
-  (with-c1form-env (lambda-expr (fun-lambda fun))
-    (let ((*tail-recursion-info* fun)
-          (*tail-recursion-mark* nil))
-      (with-bir-env (:env (fun-env fun)
-                     :level (fun-lexical-levels fun)
-                     :volatile (c1form-volatile* lambda-expr))
-        (setf (fun-bir fun) *bir*)
-        (t3function-declaration fun)
-        (wt-nl-open-brace)
-        (let ((body (t3function-body fun)))
-          (wt-function-locals (fun-closure fun))
-          (wt-nl "const cl_env_ptr cl_env_copy = ecl_process_env();")
-          (when (eq (fun-closure fun) 'CLOSURE)
-            (wt-nl "cl_object " *volatile* "env0 = cl_env_copy->function->cclosure.env;"))
-          (wt-nl "cl_object " *volatile* "value0;")
-          (when (policy-check-stack-overflow)
-            (wt-nl "ecl_cs_check(cl_env_copy,value0);"))
-          (when (eq (fun-closure fun) 'CLOSURE)
-            (t3function-closure-scan fun))
-          (write-sequence body *compiler-output1*)
-          (wt-nl-close-many-braces 0))
-        (when (fun-variadic-entrypoint fun)
-          (t3function-variadic-entrypoint fun))))))
-
-(defun t3function-body (fun)
-  (let ((string (make-array 2048 :element-type 'character
-                                 :adjustable t
-                                 :fill-pointer 0)))
-    (with-output-to-string (*compiler-output1* string)
-      (let ((lambda-expr (fun-lambda fun)))
-        (c2lambda-expr fun
-                       (c1form-arg 0 lambda-expr)
-                       (c1form-arg 2 lambda-expr))))
-    string))
-
-(defun fun-c-compatible-variadic-signature (fun)
-  ;; Returns true if we need to generate a signature of the form
-  ;; `cl_object f(cl_narg narg, ...)`
-  (and *c-compatible-variadic-dispatch*
-       (fun-needs-narg fun)
-       ;; local functions or lexical closures are never called via a
-       ;; function pointer
-       (not (eq (fun-closure fun) 'LEXICAL))
-       (not (fun-no-entry fun))
-       ;; exported functions need to keep their signature to not break
-       ;; the external API
-       (not (fun-exported fun))))
 
 ;;; Variadic entrypoints
 ;;;
@@ -358,100 +456,6 @@ compatible variadic signature."
              (or (fun-variadic-entrypoint fun) (fun-c-compatible-variadic-signature fun)))
     (return-from fun-fixed-narg-main-entrypoint 0))
   (min (fun-minarg fun) si:c-arguments-limit))
-
-(defun t3function-header (fun cfun needs-narg &optional omit-requireds)
-  (let* ((comma "")
-         (lambda-expr (fun-lambda fun))
-         (lambda-list (c1form-arg 0 lambda-expr))
-         (required-lcls (when (null omit-requireds)
-                          (loop
-                            repeat si::c-arguments-limit
-                            for arg in (car lambda-list)
-                            if (eq (local-var-p arg) :object)
-                              collect (setf (var-loc arg) (next-lcl arg))
-                            else
-                              collect (var-loc (make-lcl-var))))))
-    (setf (fun-required-lcls fun) required-lcls)
-    (cond ((fun-exported fun)
-           (wt-nl-h "ECL_DLLEXPORT cl_object " cfun "(")
-           (wt-nl "cl_object " cfun "("))
-          (t
-           (wt-nl-h "static cl_object " cfun "(")
-           (wt-nl "static cl_object " cfun "(")))
-    (when needs-narg
-      (wt-h *volatile* "cl_narg")
-      (wt *volatile* "cl_narg narg")
-      (setf comma ", "))
-    (dotimes (n (fun-lexical-levels fun))
-      (wt-h comma "volatile cl_object  *")
-      (wt comma "volatile cl_object *lex" n)
-      (setf comma ", "))
-    (dolist (lcl required-lcls)
-      (wt-h comma "cl_object " *volatile*)
-      (wt comma "cl_object " *volatile* lcl)
-      (setf comma ", "))
-    (when needs-narg
-      (wt-h ", ...")
-      (wt ", ..."))
-    (wt-h ");")
-    (wt ")")))
-
-(defun t3function-declaration (fun)
-  (declare (type fun fun))
-  (wt-comment-nl (cond ((fun-global fun) "function definition for ~a")
-                       ((eq (fun-closure fun) 'CLOSURE) "closure ~a")
-                       (t "local function ~a"))
-                 (or (fun-name fun) (fun-description fun) 'CLOSURE))
-  (let* ((lambda-expr (fun-lambda fun))
-         (cmp-env (c1form-env lambda-expr)))
-    (wt-comment-nl "optimize speed ~D, debug ~D, space ~D, safety ~D "
-                   (cmp-env-optimization 'speed cmp-env)
-                   (cmp-env-optimization 'debug cmp-env)
-                   (cmp-env-optimization 'space cmp-env)
-                   (cmp-env-optimization 'safety cmp-env))
-    (t3function-header fun (fun-cfun fun) (fun-needs-narg fun)
-                       (fun-c-compatible-variadic-signature fun)))
-  t)
-
-(defun fun-closure-variables (fun)
-  (sort (remove-if
-         #'(lambda (x)
-             (or
-              ;; non closure variable
-              (not (ref-ref-ccb x))
-              ;; special variable
-              (eq (var-kind x) 'special)
-              ;; not actually referenced
-              (and (not (var-referenced-in-form x (fun-lambda fun)))
-                   (not (var-changed-in-form x (fun-lambda fun))))
-              ;; parameter of this closure
-              ;; (not yet bound, therefore var-loc is OBJECT)
-              (eq (var-loc x) 'OBJECT)))
-         (fun-referenced-vars fun))
-        #'>
-        :key #'var-loc))
-
-(defun fun-lexical-levels (fun)
-  (if (eq (fun-closure fun) 'LEXICAL)
-      (fun-level fun)
-      0))
-
-(defun t3function-closure-scan (fun)
-  (let ((clv-used (fun-closure-variables fun)))
-    (wt-nl "/* Scanning closure data ... */")
-    (do ((n (1- (fun-env fun)) (1- n))
-         (bs clv-used)
-         (first t))
-        ((or (minusp n) (null bs)))
-      (wt-nl "CLV" n)
-      (if first
-          (progn (wt " = env0;") (setf first nil))
-          (wt " = _ecl_cdr(CLV" (1+ n) ");"))
-      (when (= n (var-loc (first bs)))
-        (wt-comment (var-name (first clv-used)))
-        (pop clv-used)))
-    (wt-nl-open-brace)
-    (wt " /* ... closure scanning finished */")))
 
 (defun output-cfuns (stream)
   (let ((n-cfuns (length *global-cfuns-array*)))
