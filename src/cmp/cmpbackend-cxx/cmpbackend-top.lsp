@@ -99,7 +99,7 @@
   (wt-nl "#endif")
   (wt-nl top-output-string))
 
-(defun wt-function-locals (&optional closure-type)
+(defun wt-function-locals (fun)
   ;; FIXME! Are we careful enough with temporary variables that
   ;; we need not make them volatile?
   (when (plusp *max-temp*)
@@ -111,13 +111,14 @@
   (when *ihs-used-p*
     (wt-nl "struct ecl_ihs_frame ihs;")
     (wt-nl "const cl_object _ecl_debug_env = ECL_NIL;"))
+
   ;; There should be no need to mark lex as volatile, since we
   ;; are going to pass pointers of this array around and the compiler
   ;; should definitely keep this in memory.
   (when (plusp *max-lex*)
     (wt-nl "volatile cl_object lex" *level* "[" *max-lex* "];"))
 
-  (unless (eq closure-type 'CLOSURE)
+  (unless (and fun (eq (fun-closure fun) 'CLOSURE))
     (wt-nl "cl_object " *volatile* "env0 = ECL_NIL;"))
 
   (when (plusp *max-env*)
@@ -133,6 +134,34 @@
           do (wt comma "CLV" i)
           finally (wt ";"))))
 
+(defun wt-function-closure-scan (fun)
+  (let ((clv-used (fun-closure-variables fun)))
+    (wt-nl "/* Scanning closure data ... */")
+    (do ((n (1- (fun-env fun)) (1- n))
+         (bs clv-used)
+         (first t nil))
+        ((or (minusp n) (null bs)))
+      (if first
+          (wt-nl "CLV" n " = env0;")
+          (wt-nl "CLV" n " = _ecl_cdr(CLV" (1+ n) ");"))
+      (when (= n (var-loc (first bs)))
+        (wt-comment (var-name (first clv-used)))
+        (pop clv-used)))
+    (wt-nl-open-brace)
+    (wt " /* ... closure scanning finished */")))
+
+(defun wt-function-prologue (fun)
+  (wt-function-locals fun)
+  (wt-nl "const cl_env_ptr cl_env_copy = ecl_process_env();")
+  (when (eq (fun-closure fun) 'CLOSURE)
+    (wt-nl "cl_object " *volatile* "env0 = cl_env_copy->function->cclosure.env;"))
+  (wt-nl "cl_object " *volatile* "value0;")
+  (when (policy-check-stack-overflow)
+    (wt-nl "ecl_cs_check(cl_env_copy,value0);"))
+  (wt-function-closure-scan fun))
+
+;;; FIXME the entry function should have an instance of the structure FUN or
+;;; something variation of it.
 (defun t3entry-fun (name *compiler-output1*)
   (with-bir-env (:env 0 :level 0 :volatile "volatile ")
     (setf (entry-bir *module*) *bir*)
@@ -181,7 +210,7 @@
               *ihs-used-p*)
           (with-inline-blocks ()
             (open-inline-block)
-            (wt-function-locals)
+            (wt-function-locals nil)
             (write-sequence body *compiler-output1*))
           (write-sequence body *compiler-output1*)))
     ;; We process top-level forms before functions to update their
@@ -205,15 +234,7 @@
         (t3function-declaration fun)
         (wt-nl-open-brace)
         (let ((body (t3function-body fun)))
-          (wt-function-locals (fun-closure fun))
-          (wt-nl "const cl_env_ptr cl_env_copy = ecl_process_env();")
-          (when (eq (fun-closure fun) 'CLOSURE)
-            (wt-nl "cl_object " *volatile* "env0 = cl_env_copy->function->cclosure.env;"))
-          (wt-nl "cl_object " *volatile* "value0;")
-          (when (policy-check-stack-overflow)
-            (wt-nl "ecl_cs_check(cl_env_copy,value0);"))
-          (when (eq (fun-closure fun) 'CLOSURE)
-            (t3function-closure-scan fun))
+          (wt-function-prologue fun)
           (write-sequence body *compiler-output1*)
           (wt-nl-close-many-braces 0))
         (when (fun-variadic-entrypoint fun)
@@ -283,23 +304,6 @@
                        (c1form-arg 0 lambda-expr)
                        (c1form-arg 2 lambda-expr))))
     string))
-
-(defun t3function-closure-scan (fun)
-  (let ((clv-used (fun-closure-variables fun)))
-    (wt-nl "/* Scanning closure data ... */")
-    (do ((n (1- (fun-env fun)) (1- n))
-         (bs clv-used)
-         (first t))
-        ((or (minusp n) (null bs)))
-      (wt-nl "CLV" n)
-      (if first
-          (progn (wt " = env0;") (setf first nil))
-          (wt " = _ecl_cdr(CLV" (1+ n) ");"))
-      (when (= n (var-loc (first bs)))
-        (wt-comment (var-name (first clv-used)))
-        (pop clv-used)))
-    (wt-nl-open-brace)
-    (wt " /* ... closure scanning finished */")))
 
 ;;; Helpers
 
