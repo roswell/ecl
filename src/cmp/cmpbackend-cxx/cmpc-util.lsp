@@ -226,6 +226,14 @@
                          :denv *unwind-exit*
                          :id (incf *last-label*)))
 
+;;; This macro binds VAR to a point before the body unfolds. Used by TCO.
+(defmacro with-loop-label ((var) &body body)
+  `(let ((,var (next-label)))
+     (bir-insert *bir* ,var)
+     (let ((*unwind-exit* (list* ,var *unwind-exit*)))
+       (wt-label ,var)
+       ,@body)))
+
 ;;; This macro binds VAR to a label where forms may exit or jump.
 ;;; LABEL may be supplied to reuse a label when it exists.
 (defmacro with-exit-label ((var &optional exit) &body body)
