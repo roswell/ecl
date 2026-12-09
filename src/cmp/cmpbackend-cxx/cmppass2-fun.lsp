@@ -113,7 +113,7 @@
                         ;; destructured lambda list
                         (requireds (first lambda-list))
                         (optionals (second lambda-list))
-                        (rest (third lambda-list)) rest-loc
+                        (rest (third lambda-list))
                         (key-flag (fourth lambda-list))
                         (keywords (fifth lambda-list))
                         (allow-other-keys (sixth lambda-list))
@@ -127,6 +127,7 @@
                                             (and (policy-debug-ihs-frame)
                                                  (or description fname))))
                         simple-varargs
+                        rest-aux
                         ;; compiler state
                         (*permanent-data* t)
                         (*unwind-exit* *unwind-exit*)
@@ -152,40 +153,19 @@
           requireds (subseq requireds 0 si::c-arguments-limit)
           varargs t))
 
-  ;; For each variable, set its var-loc.
-  ;; For optional and keyword parameters, and lexical variables which
-  ;; can be unboxed, this will be a new LCL.
-  ;; The bind step later will assign to such variable.
-  (flet ((vlet (var)
-           (when (local-var-p var) ; no LCL needed for SPECIAL or LEX
-             (setf (var-loc var) (next-lcl var)))))
-    ;; Declare unboxed required arguments
-    (loop for var in requireds
-          when (or (unboxed-var-p var) c-compatible-variadic-signature)
-            do (vlet var))
-    ;; dont create rest or varargs if not used
-    (when (and rest (< (var-ref rest) 1)
-               (not (eq (var-kind rest) 'SPECIAL)))
-      (setq rest nil
-            varargs (or varargs optionals key-flag allow-other-keys)))
-    ;; Declare &optional variables
-    (do ((opt optionals (cdddr opt)))
-        ((endp opt))
-      (vlet (first opt))
-      (when (third opt)
-        (vlet (third opt))))
-    ;; Declare &rest variables
-    (when rest
-      (if (local-var-p rest)
-          (setf rest-loc (vlet rest))
-          (let ((rest-var (make-lcl-var)))
-            (setf rest-loc (var-loc rest-var)))))
-    ;; Declare &key variables
-    (do ((key keywords (cddddr key)))
-        ((endp key))
-      (vlet (second key))
-      (when (fourth key)
-        (vlet (fourth key)))))
+  ;; Dont create REST or VARARGS when not used.
+  (when (and rest (< (var-ref rest) 1)
+             (not (eq (var-kind rest) 'SPECIAL)))
+    (setq rest nil
+          varargs (or varargs optionals key-flag allow-other-keys)))
+
+  ;; Create a local &rest variable when necessary.
+  (when rest
+    (if (local-var-p rest)
+        (progn
+          (setf (var-loc rest) (next-lcl rest))
+          (setf rest-aux rest))
+        (setf rest-aux (make-lcl-var))))
 
   ;; Declare and assign the variable arguments pointer
   (when varargs
@@ -265,7 +245,7 @@
 
   (when (or rest key-flag allow-other-keys)
     (cond ((not (or key-flag allow-other-keys))
-           (wt-nl rest-loc " = cl_grab_rest_args(args);"))
+           (wt-nl rest-aux " = cl_grab_rest_args(args);"))
           (t
            (cond (keywords
                   (wt-nl-open-brace) ;; Brace [1]
@@ -276,13 +256,13 @@
            ;; This explicit coercion is required to remove the "volatile"
            ;; declaration on some variables.
            (if rest
-               (wt ",(cl_object*)&" rest-loc)
+               (wt ",(cl_object*)&" rest-aux)
                (wt ",NULL"))
            (if allow-other-keys
                (wt ",TRUE);")
                (wt ",FALSE);"))))
     (when rest
-      (c2bind-loc rest rest-loc)))
+      (c2bind-loc rest rest-aux)))
 
   (when varargs
     (wt-nl (if simple-varargs "va_end(args);" "ecl_va_end(args);")))

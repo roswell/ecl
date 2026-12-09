@@ -21,12 +21,9 @@
         (blk-destination blk) *destination*)
   (if (plusp (var-ref blk-var))
       (with-lexical-scope ()
-        (cond
-          ((eq :object (var-kind blk-var))
-           (setf (var-loc blk-var) (next-lcl blk-var)))
-          ((env-grows (var-ref-ccb blk-var))
-           ;; var is referenced from a closure which may escape.
-           (wt-grow-env (next-env-lvl))))
+        (when (env-grows (var-ref-ccb blk-var))
+          ;; VAR is referenced from a closure which may escape.
+          (wt-grow-env (next-env-lvl)))
         (c2bind-loc blk-var 'FRAME++)
         (with-unwind-frame (blk-var)
             (unwind-exit 'VALUEZ)
@@ -59,11 +56,8 @@
         (do-tags (tag body (c2tagbody-body body)))
         ;; some tag used non locally or inside an unwind-protect
         (with-lexical-scope ()
-          (cond
-            ((eq :object (var-kind tag-var))
-             (setf (var-loc tag-var) (next-lcl tag-var)))
-            ((env-grows (var-ref-ccb tag-var))
-             (wt-grow-env (next-env-lvl))))
+          (when (env-grows (var-ref-ccb tag-var))
+            (wt-grow-env (next-env-lvl)))
           (c2bind-loc tag-var 'FRAME++)
           (with-unwind-frame (tag-var)
               (progn
