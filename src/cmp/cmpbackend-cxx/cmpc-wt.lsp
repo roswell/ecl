@@ -253,23 +253,22 @@
 ;;;
 ;;; Functions
 ;;;
-(defun wt-maybe-check-num-arguments (use-narg minarg maxarg fname)
-  (when (and (policy-check-nargs) use-narg)
-    (flet ((wrong-num-arguments ()
-             (if fname
-                 (wt " FEwrong_num_arguments(" (get-object fname :test #'equal) ");")
-                 (wt " FEwrong_num_arguments_anonym();"))))
-      (if (and maxarg (= minarg maxarg))
-          (progn (wt-nl "if (ecl_unlikely(narg!=" minarg "))")
-                 (wrong-num-arguments))
-          (progn
-            (when (plusp minarg)
-              (wt-nl "if (ecl_unlikely(narg<" minarg "))")
-              (wrong-num-arguments))
-            (when maxarg
-              (wt-nl "if (ecl_unlikely(narg>" maxarg "))")
-              (wrong-num-arguments)))))
-    (open-inline-block)))
+(defun wt-check-narg (fun minarg maxarg)
+  (flet ((wrong-num-arguments ()
+           (ext:if-let ((fname (fun-name fun)))
+             (wt " FEwrong_num_arguments(" (get-object fname :test #'equal) ");")
+             (wt " FEwrong_num_arguments_anonym();"))))
+    (if (and maxarg (= minarg maxarg))
+        (progn (wt-nl "if (ecl_unlikely(narg!=" minarg "))")
+               (wrong-num-arguments))
+        (progn
+          (when (plusp minarg)
+            (wt-nl "if (ecl_unlikely(narg<" minarg "))")
+            (wrong-num-arguments))
+          (when maxarg
+            (wt-nl "if (ecl_unlikely(narg>" maxarg "))")
+            (wrong-num-arguments)))))
+  (open-inline-block))
 
 ;;;
 ;;; Foreign data

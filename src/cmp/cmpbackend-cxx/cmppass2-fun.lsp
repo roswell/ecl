@@ -106,9 +106,7 @@
                         (cfun (fun-cfun fun))
                         (fname (fun-name fun))
                         (description (fun-description fun))
-                        (use-narg (fun-needs-narg fun))
                         (required-lcls (fun-required-lcls fun))
-                        (closure-type (fun-closure fun))
                         (optional-type-check-forms (fun-optional-type-check-forms fun))
                         (keyword-type-check-forms (fun-keyword-type-check-forms fun))
                         (c-compatible-variadic-signature (fun-c-compatible-variadic-signature fun))
@@ -136,13 +134,11 @@
                         (*inline-blocks* 0))
   (declare (fixnum nreq nkey))
 
-  ;; check number of arguments
-  (wt-maybe-check-num-arguments use-narg
-                                nreq
-                                (if (or rest key-flag allow-other-keys)
-                                    nil
-                                    (+ nreq nopt))
-                                fname)
+  (when (and (policy-check-nargs)
+             (fun-needs-narg fun))
+    (if (or rest key-flag allow-other-keys)
+        (wt-check-narg fun nreq nil)
+        (wt-check-narg fun nreq (+ nreq nopt))))
 
   ;; If the number of required arguments exceeds the number of variables we
   ;; want to pass on the C stack, we pass some of the arguments to the list
@@ -196,7 +192,7 @@
     (flet ((last-variable ()
              (cond ((and required-lcls (not c-compatible-variadic-signature))
                     (first (last required-lcls)))
-                   ((eq closure-type 'LEXICAL)
+                   ((eq (fun-closure fun) 'LEXICAL)
                     (format nil "lex~D" (1- *level*)))
                    (t "narg"))))
       (if (setq simple-varargs (and (not (or rest key-flag allow-other-keys))
