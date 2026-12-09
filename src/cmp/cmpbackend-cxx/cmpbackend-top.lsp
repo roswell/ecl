@@ -46,12 +46,12 @@
           (setf (fun-required-lcls fun) (allocate-required-lcls fun)))
       (setf (bir-cbody *bir*)
             (with-output-to-string (*compiler-output1*)
-              (let ((lambda-expr (fun-lambda fun))
-                    (*tail-recursion-info* fun)
-                    (*tail-recursion-mark* nil))
-                (c2lambda-expr fun
-                               (c1form-arg 0 lambda-expr)
-                               (c1form-arg 2 lambda-expr))))))))
+              (let* ((lambda-expr (fun-lambda fun))
+                     (lambda-list (c1form-arg 0 lambda-expr))
+                     (lambda-body (c1form-arg 2 lambda-expr))
+                     (*tail-recursion-info* (compute-tail-recursion-info fun lambda-list))
+                     (*tail-recursion-mark* nil))
+                (c2lambda-expr fun lambda-list lambda-body)))))))
 
 (defun allocate-required-lcls (fun)
   ;; Required LCLs are parameters that are declared in the function signature.
@@ -67,6 +67,17 @@
         else
           ;; Variable is bound to (COERCE parameter).
           collect (var-loc (make-par-var))))
+
+(defun compute-tail-recursion-info (fun lambda-list)
+  (destructuring-bind (requireds optionals rest key-flag keywords allow-other-keys)
+      lambda-list
+    (declare (ignore keywords allow-other-keys))
+    (if (or (some #'var-ref-ccb requireds) ;no requireds in closure
+            (not (null optionals))         ;no optional parameters
+            (not (null rest))              ;no rest parameter
+            (not (null key-flag)))         ;no keywords
+        nil
+        (list* fun requireds))))
 
 (defun fun-c-compatible-variadic-signature (fun)
   ;; Returns true if we need to generate a signature of the form

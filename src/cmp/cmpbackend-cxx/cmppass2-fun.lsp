@@ -136,17 +136,6 @@
                         (*inline-blocks* 0))
   (declare (fixnum nreq nkey))
 
-  (if (and fname ;; named function
-           ;; no required appears in closure,
-           (dolist (var requireds t)
-             (declare (type var var))
-             (when (var-ref-ccb var) (return nil)))
-           (null optionals)  ;; no optionals,
-           (null rest)       ;; no rest parameter, and
-           (null key-flag))  ;; no keywords.
-      (setf *tail-recursion-info* (cons *tail-recursion-info* requireds))
-      (setf *tail-recursion-info* nil))
-
   ;; check number of arguments
   (wt-maybe-check-num-arguments use-narg
                                 nreq
