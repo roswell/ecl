@@ -530,10 +530,8 @@
     (let ((*volatile* ""))
       (t3function-header fun (fun-variadic-entrypoint-cfun fun) t required-lcls))
     (wt-nl-open-brace)
-    (wt-maybe-check-num-arguments t
-                                  (fun-minarg fun)
-                                  (fun-maxarg fun)
-                                  (fun-name fun))
+    (when (policy-check-nargs)
+      (wt-check-narg fun (fun-minarg fun) (fun-maxarg fun)))
     (if (not *c-compatible-variadic-dispatch*)
         (wt-return required-lcls)
         (let ((maxargs (min (fun-maxarg fun) (1+ si:c-arguments-limit))))
