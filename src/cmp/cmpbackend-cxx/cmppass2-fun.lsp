@@ -153,11 +153,10 @@
           requireds (subseq requireds 0 si::c-arguments-limit)
           varargs t))
 
-  ;; Dont create REST or VARARGS when not used.
+  ;; Dont create REST when not used.
   (when (and rest (< (var-ref rest) 1)
              (not (eq (var-kind rest) 'SPECIAL)))
-    (setq rest nil
-          varargs (or varargs optionals key-flag allow-other-keys)))
+    (setq rest nil))
 
   ;; Create a local &rest variable when necessary.
   (when rest
