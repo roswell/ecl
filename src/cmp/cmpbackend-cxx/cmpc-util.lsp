@@ -135,7 +135,13 @@
 ;;; Block IR creation environment.
 ;;; FIXME Still mixed with CXX bits. Clean this up while separating the backend.
 (defmacro with-bir-env ((&key env level volatile) &body body)
-  `(let* ((*par* 0)
+  `(let* (;; Mixed 2nd and 3rd pass bits.
+          (*level* ,level)
+          (*volatile* ,volatile)
+          (*ihs-used-p* nil)
+          (*aux-closure* nil)
+          ;; Variable counters (assigning locations and emitting prologue)
+          (*par* 0)
           (*lcl* 0)
           (*all-lcl* (make-hash-table))
           (*temp* 0)
@@ -146,13 +152,8 @@
           (*max-env-lvl* 0)
           (*env* ,env)
           (*max-env* *env*)
-          (*level* ,level)
+          ;; Truly 2nd pass bits.
           (*last-label* 0)
-          (*volatile* ,volatile)
-          ;;
-          (*ihs-used-p* nil)
-          (*aux-closure* nil)
-          ;;
           (*exit* 'LEAVE)
           (*unwind-exit* '(LEAVE))
           (*destination* *exit*)
@@ -160,6 +161,14 @@
      (setf *last-bir* *bir*)
      (bir-embark *bir*)
      ,@body
+     (setf (bir-cvars *bir*)
+           (list *volatile* *level* *ihs-used-p* *aux-closure*
+                 ;; vars
+                 *par* *lcl* *all-lcl*
+                 *temp* *max-temp*
+                 *lex* *max-lex*
+                 *env-lvl* *max-env-lvl*
+                 *env* *max-env*))
      (bir-finish *bir*)))
 
 (defun-cached env-var-name (n) eql
