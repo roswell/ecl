@@ -28,9 +28,7 @@
 (defun emit-functions (*compiler-output1*)
   (declare (si::c-local))
   ;; Local functions and closure functions
-  (do ((*compile-time-too* nil)
-       (*compile-toplevel* nil)
-       (*emitted-functions* nil))
+  (do ((*emitted-functions* nil))
       ;; repeat until t3function generates no more
       ((eq *emitted-functions* *functions*))
     ;; scan *functions* backwards
