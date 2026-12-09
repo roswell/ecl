@@ -104,21 +104,14 @@
                               &aux (*unwind-exit* *unwind-exit*))
   (declare (ignore c1form))
   (with-lexical-scope ()
-    ;; 1) For all variables which are not special and do not belong to a
-    ;;    closure, make a local C variable.
-    (dolist (var vars)
-      (declare (type var var))
-      (ext:when-let ((kind (local-var-p var)))
-        (when (useful-var-p var)
-          (setf (var-loc var) (next-lcl var)))))
-    ;; 2) If there are closure variables, set up an environment.
+    ;; If there are closure variables, set up an environment.
     (when (env-grows (some #'var-ref-ccb vars))
       (wt-grow-env (next-env-lvl)))
-    ;; 3) Assign the values to the variables, compiling the form and binding the
-    ;;    variables in the process.
+    ;; Assign the values to the variables, compiling the form and binding the
+    ;; variables in the process.
     (do-m-v-setq vars init-form t)
-    ;; 4) Compile the body. If there are bindings of special variables, these
-    ;;    bindings are undone here.
+    ;; Compile the body. If there are bindings of special variables, these
+    ;; bindings are undone here.
     (c2expr body)))
 
 (defun c2location (c1form loc)

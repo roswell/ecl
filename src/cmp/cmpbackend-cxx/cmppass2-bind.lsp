@@ -48,17 +48,13 @@
        (wt-nl) (wt-lex var-loc) (wt " = " (coerce-loc :object loc) ";"))
      (wt-comment (var-name var)))
     (t
-     (cond ((not (eq (var-loc var) 'OBJECT))
-            ;; already has location (e.g. optional in lambda list)
-            ;; check they are not the same
-            (unless (equal (var-loc var) loc)
-              (wt-nl var " = " (coerce-loc (var-host-type var) loc) ";")))
-           ((and (consp loc) (member (car loc) '(LCL PAR)))
-            ;; set location for lambda list requireds
-            (setf (var-loc var) loc))
-           (t
-            (baboon :format-control "bind: unexpected var-kind (~s) and loc (~s)."
-                    :format-arguments (list (var-kind var) loc)))))))
+     (let ((var-loc (var-loc var)))
+       (when (eq var-loc 'OBJECT)
+         ;; The variable has not been yet allocated, add a new lcl.
+         (setf var-loc (next-lcl var)
+               (var-loc var) var-loc))
+       (unless (equal var-loc loc)
+         (wt-nl var " = " (coerce-loc (var-host-type var) loc) ";"))))))
 
 ;;; The operator BIND is used by SET-LOC and that implies the reversed argument
 ;;; order. For now we write a wrapper.
