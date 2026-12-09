@@ -349,10 +349,9 @@
       (when flag
         (setf (second KEYVARS[i]) (+ nkey i))
         (c2bind-loc flag KEYVARS[i]))))
-  (when *tail-recursion-info*
-    (setf *tail-recursion-mark* (next-label))
-    (push *tail-recursion-mark* *unwind-exit*)
-    (wt-label *tail-recursion-mark*))
-  ;;; Now the parameters are ready, after all!
-  (c2expr body)
+    ;;; Now the parameters are ready, after all!
+  (if *tail-recursion-info*
+      (with-loop-label (*tail-recursion-mark*)
+        (c2expr body))
+      (c2expr body))
   (close-inline-blocks))
