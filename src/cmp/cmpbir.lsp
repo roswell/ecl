@@ -103,7 +103,10 @@
    (elude :initarg :elude :accessor bir-elude)
    (trail :initarg :trail :accessor bir-trail)
    ;; backpointers are added to find destination iblocks.
-   (backs :initarg :backs :accessor bir-backs))
+   (backs :initarg :backs :accessor bir-backs)
+   ;; Result of producing C code (codegen).
+   (cvars :initform nil :accessor bir-cvars)
+   (cbody :initform nil :accessor bir-cbody))
   (:default-initargs :backs (make-hash-table)))
 
 ;;; The current cfg graph.
