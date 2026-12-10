@@ -41,6 +41,7 @@
                    :level (fun-lexical-levels fun)
                    :volatile (c1form-volatile* lambda-expr))
       (setf (fun-bir fun) *bir*)
+      (set-bir-parameter *bir* :ir-function fun)
       (if (fun-c-compatible-variadic-signature fun)
           (setf (fun-required-lcls fun) nil)
           (setf (fun-required-lcls fun) (allocate-required-lcls fun)))

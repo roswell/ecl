@@ -60,55 +60,49 @@
            (fun-env fun) 0)))
   (register-function fun))
 
-(defun push-fun-debug-lexical-env (vars)
-  (declare (si::c-local))
-  (setf *ihs-used-p* t)
-  ;; Generate two tables, a static one with information about the variables,
-  ;; including name and type, and dynamic one, which is a vector of pointer to
-  ;; the variables.
-  (progn ;; ecl_descriptors[]
-    (wt-nl "static const struct ecl_var_debug_info _ecl_descriptors[]={")
-    (loop for var in vars
-          for i from 0 do
-            (let ((name (let ((*package* (find-package "KEYWORD")))
-                          (format nil "\"~S\"" (var-name var))))
-                  (code (locative-type-from-var-kind (var-kind var))))
-              (wt-nl (if (zerop i) "{" ",{") name "," code "}")))
-    (wt "};"))
-  (progn ;; _ecl_debug_info_raw[]
-    (wt-nl "const cl_index _ecl_debug_info_raw[]={")
-    (wt-nl "(cl_index)(ECL_NIL),(cl_index)(_ecl_descriptors)")
-    (loop for var in vars
-          do (wt ",(cl_index)(&" (var-loc var) ")"))
-    (wt "};"))
-  ;; _ecl_debug_env
-  (wt-nl "ecl_def_ct_vector(_ecl_debug_env,ecl_aet_index,_ecl_debug_info_raw,"
-         (+ 2 (length vars)) ",,);"))
-
-#| Steps:
- 1. defun creates declarations for requireds + va_alist
- 2. c2lambda-expr adds declarations for:
-        unboxed requireds
-        lexical optionals (+ supplied-p), rest, keywords (+ supplied-p)
-    Lexical optionals and keywords can be unboxed if:
-        a. there is more then one reference in the body
-        b. they are not referenced in closures
- 3. binding is performed for:
-        special or unboxed requireds
-        optionals, rest, keywords
- 4. the function name is optionally pushed onto the IHS when
-    the caller asks for it.
-|#
+;;; C2LAMBDA-EXPR is responsible for generating IR for binding arguments from
+;;; the lambda list: parse-required-args, parse-optional-args, parse-remainder
+;;; and parse-keyword-args. Instructions are devised so that it is possible to
+;;; expand to both BCMP and CCMP. IR The result looks something like this:
+;;;
+;;; ---- Required arguments --------------------------------
+;;;
+;;; ir-check-narg min max
+;;; ir-req var 0
+;;; ir-req var 1
+;;; (...)
+;;;
+;;; ---- Optional arguments --------------------------------
+;;;
+;;; ir-parse-opt flag idx LSUP LDEF
+;;;    LSUP: ir-opt var idx
+;;;    LDEF: c2bind var init
+;;; join
+;;; c2test var test
+;;; (...)
+;;;
+;;; ---- Remaining arguments (bind rest, fill keys[]) ------
+;;;
+;;; ir-parse-remainder rest allow-other-keys
+;;;
+;;; ---- Keyword arguments ---------------------------------
+;;;
+;;; ir-parse-key flag idx LSUP LDEF
+;;;    LSUP: ir-key var idx
+;;;    LDEF: c2bind var init
+;;; join
+;;; c2test var test
+;;; (...)
+;;;
+;;; --------------------------------------------------------
+;;; c2lambda-body body
+;;;
 
 (defun c2lambda-expr (fun lambda-list body
                       &aux
                         ;; function properties
                         (cfun (fun-cfun fun))
-                        (fname (fun-name fun))
-                        (description (fun-description fun))
                         (required-lcls (fun-required-lcls fun))
-                        (optional-type-check-forms (fun-optional-type-check-forms fun))
-                        (keyword-type-check-forms (fun-keyword-type-check-forms fun))
                         (c-compatible-variadic-signature (fun-c-compatible-variadic-signature fun))
                         ;; destructured lambda list
                         (requireds (first lambda-list))
@@ -123,23 +117,21 @@
                         (nkey (/ (length keywords) 4))
                         (varargs (or optionals rest key-flag allow-other-keys
                                      (and c-compatible-variadic-signature requireds)))
-                        (fname-in-ihs-p (or (policy-debug-variable-bindings)
-                                            (and (policy-debug-ihs-frame)
-                                                 (or description fname))))
                         simple-varargs
                         rest-aux
                         ;; compiler state
                         (*permanent-data* t)
                         (*unwind-exit* *unwind-exit*)
                         (*env* *env*)
-                        (*inline-blocks* 0))
+                        (*inline-blocks* 0)
+                        (arg-idx 0))
   (declare (fixnum nreq nkey))
 
   (when (and (policy-check-nargs)
              (fun-needs-narg fun))
     (if (or rest key-flag allow-other-keys)
-        (wt-check-narg fun nreq nil)
-        (wt-check-narg fun nreq (+ nreq nopt))))
+        (ir-check-narg fun nreq nil)
+        (ir-check-narg fun nreq (+ nreq nopt))))
 
   ;; If the number of required arguments exceeds the number of variables we
   ;; want to pass on the C stack, we pass some of the arguments to the list
@@ -166,82 +158,43 @@
           (setf rest-aux rest))
         (setf rest-aux (make-lcl-var))))
 
+  ;; FIXME opening frame and seeting :VA-CONVENTION belongs to T3FUNCTION.
   ;; Declare and assign the variable arguments pointer
   (when varargs
-    (flet ((last-variable ()
-             (cond ((and required-lcls (not c-compatible-variadic-signature))
-                    (first (last required-lcls)))
-                   ((eq (fun-closure fun) 'LEXICAL)
-                    (format nil "lex~D" (1- *level*)))
-                   (t "narg"))))
+    (let ((last-variable (cond ((and required-lcls (not c-compatible-variadic-signature))
+                                (first (last required-lcls)))
+                               ((eq (fun-closure fun) 'LEXICAL)
+                                (format nil "lex~D" (1- *level*)))
+                               (t "narg")))
+          (nreq* (if c-compatible-variadic-signature 0 nreq)))
       (if (setq simple-varargs (and (not (or rest key-flag allow-other-keys))
-                                    (<= (+ nreq nopt) si::c-arguments-limit)))
-          (wt-nl "va_list args; va_start(args,"
-                 (last-variable)
-                 ");")
-          (wt-nl "ecl_va_list args; ecl_va_start(args,"
-                 (last-variable) ",narg,"
-                 (if c-compatible-variadic-signature
-                     0
-                     nreq)
-                 ");"))
-      (when c-compatible-variadic-signature
-        (setf required-lcls
-              (loop repeat nreq
-                    collect (if simple-varargs 'VA-ARG 'CL-VA-ARG))))))
+                                    (<= (+ nreq nopt) si:c-arguments-limit)))
+          (wt-nl "va_list args; va_start(args," last-variable ");")
+          (wt-nl "ecl_va_list args; ecl_va_start(args," last-variable ",narg," nreq* ");"))))
+  ;; This is used by IR-REQ and IR-OPT.
+  (set-bir-parameter *bir* :va-convention (if simple-varargs :va-arg :cl-arg))
 
-  ;; Bind required arguments. Produces C statements for unboxed
-  ;; variables, which is why it is done after all declarations.
-  (mapc #'c2bind-loc requireds required-lcls)
-
-  (when fname-in-ihs-p
-    (let ((fname (get-object (or description fname) :test #'equal)))
-      (open-inline-block)
-      (setf *ihs-used-p* t)
-      (push 'IHS *unwind-exit*)
-      (ext:when-let ((debug-vars (debug-lexical-env-vars (reverse requireds))))
-        (push-fun-debug-lexical-env debug-vars))
-      (wt-nl "ecl_ihs_push(cl_env_copy,&ihs," fname ",ECL_NIL,_ecl_debug_env);")))
-
-  ;; When binding optional and keyword parameters, we have duplicate calls to
-  ;; BIND to assign default value when the argument is not present, i.e:
-  ;;
-  ;;   if(i>=narg) BIND
-  ;;   else        BIND
-  ;;
-  ;; that may result in duplicate 'BDS-BIND entries in *UNWIND-EXIT* and in too
-  ;; many calls bds_unwind1(). To avoid that we rebind *UNWIND-EXIT* in one
-  ;; branch and discard erroneous entries.
+  ;; Bind required arguments.
+  (loop for req in requireds
+        do (ir-req req arg-idx)
+           (incf arg-idx))
 
   ;; Bind optional parameters as long as there remain arguments.
-  (when optionals
-    (let ((va-arg-loc (if simple-varargs 'VA-ARG 'CL-VA-ARG)))
-      ;; counter for optionals
-      (with-inline-blocks ()
-        (open-inline-block)
-        (wt-nl "int i = " nreq ";")
-        (do ((opt optionals (cdddr opt))
-             (type-check optional-type-check-forms (cdr type-check)))
-            ((endp opt))
-          (let ((var (first opt))
-                (init (second opt))
-                (flag (third opt)))
-            (wt-nl "if (i >= narg) {")
-            (let ((*opened-c-braces* (1+ *opened-c-braces*)))
-              (c2bind-init var init)
-              (when flag
-                (c2bind-loc flag *vv-nil*)))
-            (wt-nl "} else {")
-            (let ((*opened-c-braces* (1+ *opened-c-braces*))
-                  (*unwind-exit* *unwind-exit*))
-              (wt-nl "i++;")
-              (c2bind-loc var va-arg-loc)
-              (when (car type-check)
-                (c2expr* (car type-check)))
-              (when flag
-                (c2bind-loc flag *vv-t*)))
-            (wt-nl "}"))))))
+  (loop with lcl = (if simple-varargs 'VA-ARG 'CL-VA-ARG)
+        with supplied-p-var = (make-temp-var)
+        with idx = (make-lcl-var :host-type :int)
+        with type-check-forms = (fun-optional-type-check-forms fun)
+          initially (set-loc idx nreq)
+        for (var init flag) on optionals by #'cdddr
+        for test = (pop type-check-forms)
+        do (wt-nl supplied-p-var " = ((" idx "++)< narg) ? ECL_T : ECL_NIL;")
+           (with-if-branch ("Null(" supplied-p-var ")")
+             (c2bind-init var init)
+             (c2bind-loc var lcl))
+           (when test (c2expr* test))
+           (when flag (c2bind-loc flag supplied-p-var)))
 
+  ;; Parse REST args (binds REST and assigns KEYVARS[]).
   (when (or rest key-flag allow-other-keys)
     (cond ((not (or key-flag allow-other-keys))
            (wt-nl rest-aux " = cl_grab_rest_args(args);"))
@@ -266,51 +219,50 @@
   (when varargs
     (wt-nl (if simple-varargs "va_end(args);" "ecl_va_end(args);")))
 
-  ;;; Bind keywords.
-  ;;; Keys are bound from a variable assigned while binding &rest parameters.
-  (do ((kwd keywords (cddddr kwd))
-       (all-kwd nil)
-       (KEYVARS[i] `(KEYVARS 0))
-       (i 0 (1+ i))
-       (type-check keyword-type-check-forms (cdr type-check)))
-      ((endp kwd)
-       (when all-kwd
-         (wt-nl-h "#define " cfun "keys (&" (add-keywords (nreverse all-kwd)) ")")
-         (wt-nl-close-brace))) ;; Matches [1]
-    (declare (fixnum i))
-    (push (first kwd) all-kwd)
-    (let ((key (first kwd))
-          (var (second kwd))
-          (init (third kwd))
-          (flag (fourth kwd)))
-      (cond ((and (eq (c1form-name init) 'LOCATION)
-                  (eq (c1form-arg 0 init) *vv-nil*))
-             ;; no initform
-             ;; ECL_NIL has been set in keyvars if keyword parameter is not supplied.
-             (setf (second KEYVARS[i]) i)
-             (c2bind-loc var KEYVARS[i])
-             (when (car type-check)
-               (c2expr* (car type-check))))
-            (t
-             ;; with initform
-             (setf (second KEYVARS[i]) (+ nkey i))
-             (wt-nl "if (Null(") (wt-loc KEYVARS[i]) (wt ")) {")
-             (let ((*unwind-exit* *unwind-exit*)
-                   (*opened-c-braces* (1+ *opened-c-braces*)))
-               (c2bind-init var init))
-             (wt-nl "} else {")
-             (let ((*opened-c-braces* (1+ *opened-c-braces*)))
-               (setf (second KEYVARS[i]) i)
-               (c2bind-loc var KEYVARS[i])
-               (when (car type-check)
-                 (c2expr* (car type-check))))
-             (wt-nl "}")))
-      (when flag
-        (setf (second KEYVARS[i]) (+ nkey i))
-        (c2bind-loc flag KEYVARS[i]))))
-    ;;; Now the parameters are ready, after all!
-  (if *tail-recursion-info*
-      (with-loop-label (*tail-recursion-mark*)
+  ;; Bind keywords.
+  ;; Keys are bound from a variable assigned while binding &rest parameters.
+  (loop with type-check-forms = (fun-keyword-type-check-forms fun)
+        with supplied-p-var = (make-temp-var)
+        for i from 0
+        for (key var init flag) on keywords by #'cddddr
+        for test = (pop type-check-forms)
+        collect key into all-kwd
+        do (wt-nl supplied-p-var "=" `(KEYVARS ,(+ nkey i)) ";")
+           (if (and (eq (c1form-name init) 'LOCATION)
+                    (eq (c1form-arg 0 init) *vv-nil*))
+               ;; keyvars[i] is ECL_NIL when parameter is not supplied.
+               (c2bind-loc var `(KEYVARS ,i))
+               (with-if-branch ("Null(" supplied-p-var ")")
+                 (c2bind-init var init)
+                 (c2bind-loc var `(KEYVARS ,i))))
+           (when test (c2expr* test))
+           (when flag (c2bind-loc flag supplied-p-var))
+        finally
+           (when all-kwd
+             (wt-nl-h "#define " cfun "keys (&" (add-keywords all-kwd) ")")
+             (wt-nl-close-brace)))
+
+  ;; Now the parameters are ready, after all!
+
+  (let* ((fdesc (or (fun-description fun)
+                    (fun-name fun)))
+         (fname-in-ihs-p (or (policy-debug-variable-bindings)
+                             (and (policy-debug-ihs-frame)
+                                  fdesc))))
+
+    (when fname-in-ihs-p
+      (setf *ihs-used-p* t)
+      (push 'IHS *unwind-exit*)
+      (ir-push-fun-ihs (get-object fdesc :test #'equal)
+                       (debug-lexical-env-vars (reverse requireds))))
+
+
+    (if *tail-recursion-info*
+        (with-loop-label (*tail-recursion-mark*)
+          (c2expr body))
         (c2expr body))
-      (c2expr body))
+
+    (when fname-in-ihs-p
+      (ir-pop-fun-ihs fdesc)))
+
   (close-inline-blocks))
