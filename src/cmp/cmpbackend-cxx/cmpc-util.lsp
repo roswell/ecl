@@ -293,6 +293,31 @@
          (bir-rewind *bir* ,var)
          (wt-label ,var)))))
 
+(defun call-with-if-branch (test true-fun else-fun)
+  (let (ue1 ue2)
+    (apply #'wt-nl "if (" test) (wt ") ")
+    (wt-open-brace)
+    (let ((*unwind-exit* *unwind-exit*))
+      (funcall true-fun)
+      (setf ue1 *unwind-exit*))
+    (wt-nl-close-brace)
+    (wt-nl " else ")
+    (wt-open-brace)
+    (let ((*unwind-exit* *unwind-exit*))
+      (funcall else-fun)
+      (setf ue2 *unwind-exit*))
+    (wt-nl-close-brace)
+    (unless (equal ue1 ue2)
+      (baboon :format-control "Unexpected *UNWIND-EXIT* divergence (~s ~s)."
+              :format-arguments (list ue1 ue2)))
+    (setf *unwind-exit* ue1)))
+
+(defmacro with-if-branch (test true-form else-form)
+  `(call-with-if-branch (list ,@test)
+                        (lambda () ,true-form)
+                        (lambda () ,else-form)))
+
+
 ;;; This macro estabilishes a frame to handle dynamic escapes like GO, THROW and
 ;;; RETURN-FROM to intercept the control and eval UNWIND-PROTECT cleanup forms.
 ;;; ecl_frs_pop is emited by the exit manager or the caller. -- jd 2023-11-19
