@@ -92,8 +92,25 @@
        (bt :op-bind  var))))
 
 
-;; (defir ir-parse-opt (flag idx lsup ldef)
-;;   )
+(defir ir-parse-opt (flag idx lsup ldef)
+  (:ccmp
+   (let* ((*temp* *temp*)
+          (tmp (make-temp-var)))
+     (wt-nl temp " = (" idx " < narg) ? ECL_T : ECL_NIL;")
+     (when flag
+       (bind temp flag))
+     (wt-nl "if (" temp " == ECL_T) ")
+     (wt-go lsup)
+     (wt-nl "else ")
+     (wt-go ldef)))
+  (:bcmp
+   (bt :op-popopt)                      ; [] -> [val], reg0 = supplied-p
+   (if (global-var-p flag)
+       (bt :op-binds flag)
+       (bt :op-bind flag))
+   (bt :op-jt lsup)                     ; jt === (when reg0 jump)
+   (bt :op-jnil ldef)                   ; ditto (but reverso uno)
+   ))
 
 ;;; Debug support
 
