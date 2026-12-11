@@ -106,8 +106,16 @@
    (backs :initarg :backs :accessor bir-backs)
    ;; Result of producing C code (codegen).
    (cvars :initform nil :accessor bir-cvars)
-   (cbody :initform nil :accessor bir-cbody))
+   (cbody :initform nil :accessor bir-cbody)
+   ;; Bit ball of params.
+   (param :initform nil :accessor bir-param))
   (:default-initargs :backs (make-hash-table)))
+
+(defun get-bir-parameter (bir name)
+  (getf (bir-param bir) name))
+
+(defun set-bir-parameter (bir name value)
+  (setf (getf (bir-param bir) name) value))
 
 ;;; The current cfg graph.
 (defvar *bir*)
