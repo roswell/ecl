@@ -91,7 +91,6 @@
        (bt :op-binds var)
        (bt :op-bind  var))))
 
-
 (defir ir-parse-opt (flag idx lsup ldef)
   (:ccmp
    (let* ((*temp* *temp*)
@@ -109,8 +108,7 @@
        (bt :op-binds flag)
        (bt :op-bind flag))
    (bt :op-jt lsup)                     ; jt === (when reg0 jump)
-   (bt :op-jnil ldef)                   ; ditto (but reverso uno)
-   ))
+   (bt :op-jnil ldef)))                 ; ditto (but reverso uno)
 
 ;;; Debug support
 
@@ -148,3 +146,27 @@
 (defun ir-pop-fun-ihs (fdesc)
   (push-instruction :ir-pop-fun-ihs fdesc)
   (close-inline-block))
+
+
+;;; Bytecodes support (preliminary)
+(defun bt-start ()
+  (let ((array (make-array 0
+                           :element-type '(signed-integer 16)
+                           :fill-pointer t
+                           :adjustable t)))
+    (set-bir-property *bir* :bytecodes array)))
+
+(defun bt (op)
+  (let ((array (get-bir-property *bir* :bytecodes)))
+    (case op
+      (:op-jmp
+       (vector-push-extend :op-jmp array)
+       (prog1 (fill-pointer array)
+                (vector-push-extend :op-jmp :label)))
+      (otherwise
+       (vector-push-extend op array)))))
+
+;;; Labels in bytecodes need to be patched because often the jump destination is
+;;; not known when the instruction :OP-JMP (and similar) are emitted.
+(defun bt-fix-labels ()
+  )
