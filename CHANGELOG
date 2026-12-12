@@ -101,6 +101,8 @@
   was overwritten with `&REST` and `SI::ARGS`. `EXT:FUNCTION-LAMBDA-LIST` now
   references the original definition present in `SI:*TRACE-LIST*` if it exists.
 
+- bugfix: (LOOP NAMED NIL ...) expands now correctly to (BLOCK NIL ...)
+
 * 26.5.5 changes since 26.3.27
 
 - bugfix: MAKE-PACKAGE destructively modified defining form's cons cells of

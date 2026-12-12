@@ -794,3 +794,25 @@
   (ext:with-clean-symbols (foo)
     (defun (setf foo) (x))
     (finishes (ext:function-lambda-list '(setf foo)))))
+
+;;; Reported by: Jan Moringen
+;;; Created: 2026-11-28
+;;; Description
+;;;
+;;;     ECL does not emit a block named nil for a loop of the form
+;;;     (LOOP NAMED NIL DO (RETURN 1))
+(deftest mix.0042.loop-named-nil ()
+  (is (eql (loop named nil do (return t)) t))
+  ;; Below are potential conflicts with implicit blocks.
+  (is (eql (loop named nil for x from 1 to 5
+                 do (return :inner)
+                 finally (return :final))
+           :inner))
+  (is (eql (loop named nil for x from 1 to 5
+                 do (progn)
+                 finally (return :final))
+           :final))
+  (is (eql (loop for x from 1 to 5
+                 do (progn)
+                 finally (return :final))
+           :final)))
