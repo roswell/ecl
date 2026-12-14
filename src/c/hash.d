@@ -1098,37 +1098,27 @@ _ecl_make_htable(uint8_t sizepw, uint8_t rehash)
   return ht;
 }
 
+
 /* Looping over swiss hash tables can be optimized using SIMD operations and
-   processing the control block a bucket at a time. Here we do exactly that.
-   Currently buckets have size 16 x 8bits, so 128-bit SIMD is all we need.
+   processing the control block a bucket at a time. Currently buckets have size
+   16 x 8bits, so 128-bit SIMD is all we need. To keep the implementation tidy,
+   we define and specialize the iterator protocol.
 
    For the original description: https://abseil.io/about/design/swisstables
 
-   FIXME currently we rely on SSE2 unconditionally. Incorporate SIMD flags into
-   the buildsystem and write the portability layer in <ecl/simd.h>. Preliminary
-   notes are in the file xxhash.h.
-
-   FIXME write a portability layer for tidbits in <ecl/bits.h> that uses
-   builtins and appropriate instructions on corresponding architectures while
-   preserving the C variant. The file should contain only things that we use,
-   notably it shouldn't be wrapper around __builtin collection in GCC/Clang.
-
-   Here are listed and explained many portable C bithacks (public domain):
-   https://graphics.stanford.edu/%7Eseander/bithacks.html
-
-   Another good resource is a book "Hacker's Delight" by Henry S. Warren.
+   FIXME currently we rely on SIMD flags unconditionally. Incorporate SIMD flags
+   into the buildsystem and write the portability layer in <ecl/simd.h>.
+   Preliminary notes are in the file xxhash.h and #862.
 
    -- jd 2026-10-02 */
 
-#ifdef __SSE2__
+#if defined(__SSE2__)           /* ECL_HTABLE_SSE2 */
 #include <emmintrin.h>
-#define ecl_ctz(x) __builtin_ctz(x)
-
 /* Matches entries with the specified match (eq fingerprint) */
 static inline unsigned int
-ecl_match_group(__m128i group, uint8_t mask)
+ecl_match_group(const uint8_t *head, const uint8_t mask)
 {
-
+  __m128i group = _mm_loadu_si128((__m128i const *)head);
   __m128i match = _mm_set1_epi8(mask);
   match = _mm_cmpeq_epi8(match, group);
   return _mm_movemask_epi8(match);
@@ -1136,37 +1126,62 @@ ecl_match_group(__m128i group, uint8_t mask)
 
 /* Matches entries that are not occupied (control bit set) */
 static inline unsigned int
-ecl_match_ctrls(__m128i group)
+ecl_match_ctrls(const uint8_t *head)
 {
+  __m128i group = _mm_loadu_si128((__m128i const *)head);
   return _mm_movemask_epi8(group);
 }
+/* #elif defined(ECL_HTABLE_SWAR64) */
+/* #elif defined(ECL_HTABLE_SWAR32) */
+#else  /* ECL_HTABLE_SCALAR */
+static inline unsigned int
+ecl_match_group(const uint8_t *head, const uint8_t mask)
+{
+  int idx;
+  unsigned int match = 0;
+  for (idx=0; idx<16; idx++) {
+    match |= (unsigned int)(head[idx] == mask) << idx;
+  }
+  return match;
+}
+
+/* Matches entries that are not occupied (control bit set) */
+static inline unsigned int
+ecl_match_ctrls(const uint8_t *head)
+{
+  int idx;
+  unsigned int match = 0;
+  for (idx=0; idx<16; idx++) {
+    match |= (unsigned int)((head[idx] & ECL_CONTROLBIT) != 0) << idx;
+  }
+  return match;
+}
+#endif
 
 #define loop_htable_groups(ht, index) do {                      \
   cl_index _probe;                                              \
   for(_probe=0; _probe<size; _probe+=16) {                      \
   unsigned int _match;                                          \
-  uint8_t *_head = ht->ctrl+index;                              \
-  __m128i _group = _mm_loadu_si128((__m128i const *)_head);
+  uint8_t *_head = ht->ctrl+index;
 
 #define loop_htable_groups_no_wrap(ht, index) do {              \
   cl_index _probe;                                              \
   for(_probe=index; _probe<size; _probe+=16) {                  \
   unsigned int _match;                                          \
-  uint8_t *_head = ht->ctrl+index;                              \
-  __m128i _group = _mm_loadu_si128((__m128i const *)_head);
+  uint8_t *_head = ht->ctrl+index;
 
 #define htable_matchp(idx,mask)                         \
-  ((_match=ecl_match_group(_group, mask))               \
+  ((_match=ecl_match_group(_head, mask))                \
    && (((idx)=ecl_ctz(_match)+index) || 1))
 
 #define loop_htable_record(idx,mask)                     \
-  for (_match=ecl_match_group(_group, mask);             \
+  for (_match=ecl_match_group(_head, mask);              \
        _match && (((idx)=ecl_ctz(_match)+index) || 1);   \
        _match = _match&(_match-1))
 
 /* 0xffff mask is to reset irrelevant inverted bits in ~_match. */
 #define loop_htable_any_record(idx)                      \
-  for (_match=(~ecl_match_ctrls(_group) & 0xffff);       \
+  for (_match=(~ecl_match_ctrls(_head) & 0xffff);        \
        _match && (((idx)=ecl_ctz(_match)+index) || 1);   \
        _match = _match&(_match-1))
 
@@ -1420,308 +1435,6 @@ _ecl_cons_htable(cl_htable ht)
   } end_loop_htable_groups();
   return output;
 }
-#else
-
-static inline cl_object
-_ecl_search_htable(cl_htable ht, cl_object key)
-{
-  cl_index size = ecl_htable_size(ht);
-  uint64_t hash = _ecl_hash_key(ht, key);
-  uint8_t fp = ecl_hash_fingerprint(hash);
-  cl_index index = ecl_hash_group_index(hash, size);
-  cl_index idx;
-  uint8_t *head = ht->ctrl;
-  ecl_hentry record_aux, *record;
-  bool emptyp = false;
-  /* ignorable */
-  (void)record_aux;
-  while(1) {
-    for(idx=0; idx<16; idx++) {
-      uint8_t ctrl = head[index+idx];
-      if (ctrl == ECL_EMPTYSLOT) {
-        emptyp = true;
-        continue;
-      }
-      if (ctrl & ECL_CONTROLBIT) continue;       /* special */
-      if (ctrl != fp) continue;                  /* mismatch */
-      record = _ecl_normalize_hentry(ht, index+idx, &record_aux);
-      if (record && ecl_likely(_ecl_hash_test(ht, hash, key, record))) {
-        return record->value;
-      }
-    }
-    if (ecl_likely(emptyp))
-      return OBJNULL;
-    index = (index+16)&(size-1);
-  }
-  /* INV impossible (table is full). */
-  ecl_internal_error("hash-table: the hash table is full.");
-}
-
-static inline cl_object
-_ecl_upsert_htable(cl_htable ht, cl_object key, cl_object val)
-{
-  cl_index size = ecl_htable_size(ht);
-  uint64_t hash = _ecl_hash_key(ht, key);
-  uint8_t fp = ecl_hash_fingerprint(hash);
-  cl_index index = ecl_hash_group_index(hash, size);
-  cl_index idx;
-  uint8_t *head = ht->ctrl;
-  ecl_hentry record_aux, *record;
-  bool freedp = false;
-  bool emptyp = false;
-  cl_index keep_freed = 0;
-  cl_index keep_empty = 0;
-  /* ignorable */
-  (void)record_aux;
-  while(1) {
-    /* This is the SIMD-optimizable hot path. */
-    for(idx=0; idx<16; idx++) {
-      uint8_t ctrl = head[index+idx];
-      if (!emptyp && ctrl == ECL_EMPTYSLOT) {
-        emptyp = true;
-        keep_empty = index+idx;
-        continue;
-      }
-      if (!freedp && ctrl == ECL_TOMBSTONE) {
-        freedp = true;
-        keep_freed = index+idx;
-        continue;
-      }
-      if (ctrl & ECL_CONTROLBIT) continue;       /* special */
-      if (ctrl != fp) continue;                  /* mismatch */
-      record = _ecl_normalize_hentry(ht, index+idx, &record_aux);
-      if (ecl_likely(record && _ecl_hash_test(ht, hash, key, record))) {
-        _ecl_insert_hentry(ht, index+idx, hash, key, val);
-        return ECL_T;
-      }
-    }
-    if (ecl_likely(emptyp)) {
-      cl_index index2 = (freedp ? keep_freed : keep_empty);
-      _ecl_insert_hentry(ht, index2, hash, key, val);
-      ht->fill++;
-      if (!freedp) {
-        /* INV the caller ensures that we have capacity. */
-        ht->left--;
-      }
-      return ECL_NIL;
-    }
-    index = (index+16)&(size-1);
-  }
-  /* INV impossible (table is full). */
-  ecl_internal_error("hash-table: the hash table is full.");
-}
-
-static inline cl_object
-_ecl_delete_htable(cl_htable ht, cl_object key)
-{
-  cl_index size = ecl_htable_size(ht);
-  uint64_t hash = _ecl_hash_key(ht, key);
-  uint8_t fp = ecl_hash_fingerprint(hash);
-  cl_index index = ecl_hash_group_index(hash, size);
-  cl_index idx;
-  uint8_t *head = ht->ctrl;
-  ecl_hentry *tail = ht->data, record_aux, *record;
-  bool emptyp = false;
-  bool foundp = false;
-  cl_index keep_found = 0;
-  /* ignorable */
-  (void)record_aux;
-  while(1) {
-    /* This is the SIMD-optimizable hot path. */
-    for(idx=0; idx<16; idx++) {
-      uint8_t ctrl = head[index+idx];
-      if (ctrl == ECL_EMPTYSLOT) {
-        emptyp = true;
-        continue;
-      }
-      if (ctrl & ECL_CONTROLBIT) continue;       /* special */
-      if (ctrl != fp) continue;                  /* mismatch */
-      if (!foundp) {
-        record = _ecl_normalize_hentry(ht, index+idx, &record_aux);
-        if (ecl_likely(record && _ecl_hash_test(ht, hash, key, record))) {
-          foundp = true;
-          keep_found = index+idx;
-        }
-      }
-    }
-    if (ecl_likely(foundp)) {
-      if (ecl_likely(emptyp)) {
-        head[keep_found] = ECL_EMPTYSLOT;
-        ht->fill--;
-        ht->left++;
-      } else {
-        head[keep_found] = ECL_TOMBSTONE;
-        ht->fill--;
-      }
-      record = &tail[keep_found];
-      record->key = OBJNULL;
-      record->value = OBJNULL;
-      return ECL_T;
-    }
-    if (ecl_likely(emptyp))
-      return ECL_NIL;
-    index = (index+16)&(size-1);
-  }
-  /* INV impossible (table is full). */
-  ecl_internal_error("hash-table: the hash table is full.");
-}
-
-static void
-_ecl_insert_htable(cl_htable ht, cl_object key, cl_object val)
-{
-  cl_index size = ecl_htable_size(ht);
-  uint64_t hash = _ecl_hash_key(ht, key);
-  cl_index index = ecl_hash_group_index(hash, size);
-  cl_index idx;
-  uint8_t *head = ht->ctrl;
-  while(1) {
-    /* This is the SIMD-optimizable hot path. */
-    for(idx=0; idx<16; idx++) {
-      uint8_t ctrl = head[index+idx];
-      /* We test only for the emptyslot, because _ecl_insert_htable is called
-         only from the rehash function, so there are no tombstones yet. */
-      if (ctrl == ECL_EMPTYSLOT) {
-        _ecl_insert_hentry(ht, index+idx, hash, key, val);
-        ht->fill++;
-        ht->left--;
-        return;
-      }
-    }
-    index = (index+16)&(size-1);
-  }
-  /* INV impossible (table is full). */
-  ecl_internal_error("hash-table: the hash table is full.");
-}
-
-static cl_htable
-_ecl_rehash_htable(cl_htable ht)
-{
-  cl_index size = ecl_htable_size(ht);
-  cl_index limit = _ecl_htable_limit(ht);
-  uint8_t sizepw = ht->sizepw;
-  uint8_t rehash_pw = ((ht->rehash)&3) + 1;
-  /* We grow the table when >=75% is filled (converserly <=25% of space may be
-     reclaimed from tombtstones). Otherwise we allocate the table of the same
-     size and fill it only with live entries. */
-  uint8_t new_sizepw = (ht->fill >= limit - (limit>>2))
-    ? (sizepw + rehash_pw)
-    : (sizepw);
-  ecl_hentry record_aux, *record;
-  cl_htable new_table;
-  cl_index index = 0;
-  cl_index idx, probe;
-  uint8_t *head = ht->ctrl;
-  (void)record_aux;
-  new_table = _ecl_make_htable(new_sizepw, ht->rehash);
-  new_table->test = ht->test;
-  new_table->weak = ht->weak;
-  new_table->slot[0] = ht->slot[0];
-  new_table->slot[1] = ht->slot[1];
-  new_table->slot[2] = ht->slot[2];
-  /* Insert live elements. */
-  for(probe=0; probe<size; probe+=16) {
-    /* This is the SIMD-optimizable hot path. */
-    for(idx=0; idx<16; idx++) {
-      uint8_t ctrl = head[index+idx];
-      if (ctrl & ECL_CONTROLBIT) continue; /* special */
-      record = _ecl_normalize_hentry(ht, index+idx, &record_aux);
-      if (record!=NULL) {
-        cl_object key = _ecl_hentry_key(ht, record);
-        _ecl_insert_htable(new_table, key, record->value);
-      }
-    }
-    index = (index+16)&(size-1);
-  }
-  return new_table;
-}
-
-static void
-_ecl_mapc_htable(cl_htable ht, cl_object fun)
-{
-  cl_index size = ecl_htable_size(ht);
-  ecl_hentry record_aux, *record;
-  cl_index index = 0;
-  cl_index idx, probe;
-  uint8_t *head = ht->ctrl;
-  (void)record_aux;
-  if (!ht->fill) return;
-  for(probe=0; probe<size; probe+=16) {
-    /* This is the SIMD-optimizable hot path. */
-    for(idx=0; idx<16; idx++) {
-      uint8_t ctrl = head[index+idx];
-      if (ctrl & ECL_CONTROLBIT) continue; /* special */
-      record = _ecl_normalize_hentry(ht, index+idx, &record_aux);
-      if (record!=NULL) {
-        cl_object key = _ecl_hentry_key(ht, record);
-        cl_funcall(3, fun, key, record->value);
-      }
-    }
-    index = (index+16)&(size-1);
-  }
-}
-
-/* Closure iterator over the hash table. */
-static cl_object
-_ecl_iter_htable(cl_narg narg, ...)
-{
-  const cl_env_ptr the_env = ecl_process_env();
-  cl_object env = the_env->function->cclosure.env;
-  cl_object idx  = ECL_CONS_CAR(env);
-  ecl_htable *ht;
-  ecl_hentry *record, record_aux;
-  cl_index index, size;
-  uint8_t *head;
-  (void)record_aux;
-  if (idx == ECL_NIL) {
-    ecl_return1(the_env, ECL_NIL);
-  }
-  ht = ECL_CONS_CDR(env)->hash.table;
-  head = ht->ctrl;
-  index = ecl_fixnum(idx);
-  size = ecl_htable_size(ht);
-  /* We can speed up by searching in 16 braches with SIMD. */
-  for (record=NULL; index<size && !record; index++) {
-    uint8_t ctrl = head[index];
-    if (ctrl & ECL_CONTROLBIT) continue;       /* special */
-    record = _ecl_normalize_hentry(ht, index, &record_aux);
-  }
-  if (record!=NULL) {
-    cl_object key=_ecl_hentry_key(ht, record);
-    cl_object val=record->value;
-    idx = ecl_make_fixnum(index);
-    ECL_RPLACA(env, idx);
-    ecl_return3(the_env, idx, key, val);
-  }
-  ECL_RPLACA(env, ECL_NIL);
-  ECL_RPLACD(env, ECL_NIL);
-  ecl_return1(the_env, ECL_NIL);
-}
-
-static cl_object
-_ecl_cons_htable(cl_htable ht)
-{
-  cl_object output = ECL_NIL;
-  cl_index size = ecl_htable_size(ht);
-  ecl_hentry record_aux, *record;
-  cl_index index;
-  uint8_t *head = ht->ctrl;
-  /* ignorable */
-  (void)record_aux;
-  if (!ht->fill) return ECL_NIL;
-  /* We can speed up by searching in 16 braches with SIMD. */
-  for(index=0; index<size; index++) {
-    uint8_t ctrl = head[index];
-    if (ctrl & ECL_CONTROLBIT) continue; /* special */
-    record = _ecl_normalize_hentry(ht, index, &record_aux);
-    if (record!=NULL) {
-      cl_object key=_ecl_hentry_key(ht, record);
-      cl_object val=record->value;
-      output = ecl_cons(ecl_cons(key, val), output);
-    }
-  }
-  return output;
-}
-#endif
 
 
 /* Hash tables */
