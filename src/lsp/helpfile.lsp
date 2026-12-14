@@ -120,8 +120,8 @@ the help file."
   string)
 
 (defun expand-set-documentation (symbol doc-type string)
-  (when (and *keep-documentation* string)
-    (when (not (stringp string))
+  (when *keep-documentation*
+    (when (not (or (stringp string) (null string)))
       (error "~S is not a valid documentation string" string))
     `((set-documentation ',symbol ',doc-type ,string))))
 
