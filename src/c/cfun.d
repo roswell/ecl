@@ -149,6 +149,11 @@ si_compiled_function_name(cl_object fun)
     output = fun->cfun.name; break;
   case t_cclosure:
     output = ECL_NIL; break;
+  case t_instance:
+    if (fun->instance.isgf) {
+      output = GFUN_NAME(fun);
+      break;
+    }
   default:
     FEinvalid_function(fun);
   }
