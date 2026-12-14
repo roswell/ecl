@@ -150,6 +150,8 @@
 (deftype integer-length ()
   "A type that fits maximum number of bits that an integer may have in this system."
   'ext:array-index)
+(deftype list-designator (&optional (element-type t))
+  `(or list ,element-type))
 (deftype natural ()
   "Non-negative integer."
   '(integer 0 *))
@@ -485,14 +487,14 @@
 (proclamation list-all-packages () list)
 (proclamation rename-package (package-designator package-designator
                               &optional list) package)
-(proclamation shadow ((or list string-designator) &optional package-designator) t)
-(proclamation shadowing-import ((or symbol list) &optional package-designator) t)
+(proclamation shadow ((list-designator string-designator) &optional package-designator) t)
+(proclamation shadowing-import ((list-designator symbol) &optional package-designator) t)
 (proclamation delete-package (package-designator) gen-bool)
 (proclamation make-package (string-designator &rest t) package)
-(proclamation unexport ((or list symbol) &optional package-designator) t)
+(proclamation unexport ((list-designator symbol) &optional package-designator) t)
 (proclamation unintern (symbol &optional package-designator) gen-bool)
-(proclamation unuse-package (list &optional package-designator) t)
-(proclamation use-package (list &optional package-designator) t)
+(proclamation unuse-package ((list-designator package-designator)list &optional package-designator) t)
+(proclamation use-package ((list-designator package-designator) &optional package-designator) t)
 (proclamation intern (string &optional package-designator)
               (values symbol (member :inherited :external :internal nil)))
 (proclamation package-name (package-designator) (or string null) :reader)
