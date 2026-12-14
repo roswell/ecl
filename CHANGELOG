@@ -103,6 +103,13 @@
 
 - bugfix: (LOOP NAMED NIL ...) expands now correctly to (BLOCK NIL ...)
 
+- bugfix: WALKER:MACROEXPAND-ALL can be used inside DEFUN
+
+- bugfix: recompiling a function without a docstring ensures that prior
+  annotation is also removed
+
+- bugfix: (SETF DOCUMENTATION) does modify now the object's docstring
+
 * 26.5.5 changes since 26.3.27
 
 - bugfix: MAKE-PACKAGE destructively modified defining form's cons cells of
