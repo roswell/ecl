@@ -1112,11 +1112,17 @@ _ecl_make_htable(uint8_t sizepw, uint8_t rehash)
 
    -- jd 2026-10-02 */
 
-#if defined(__SSE2__)           /* ECL_HTABLE_SSE2 */
+#ifdef __SSE2__
+# define ECL_HTABLE_SSE2
+#else
+# define ECL_HTABLE_SWAR64
+#endif
+
+#if defined(ECL_HTABLE_SSE2)
 #include <emmintrin.h>
 /* Matches entries with the specified match (eq fingerprint) */
 static inline unsigned int
-ecl_match_group(const uint8_t *head, const uint8_t mask)
+ecl_match_group(const uint8_t *head, uint8_t mask)
 {
   __m128i group = _mm_loadu_si128((__m128i const *)head);
   __m128i match = _mm_set1_epi8(mask);
@@ -1131,11 +1137,111 @@ ecl_match_ctrls(const uint8_t *head)
   __m128i group = _mm_loadu_si128((__m128i const *)head);
   return _mm_movemask_epi8(group);
 }
-/* #elif defined(ECL_HTABLE_SWAR64) */
+#elif defined(ECL_HTABLE_SWAR64)
+/* SWAR is a technique where we simulate SIMD by operating directly in a
+   register. Here we are mostly interested in cmpeq_u8 and movemask_u8. I'm
+   going to explain how the math works only for SWAR64 -- SWAR32 differs by
+   consttants, but they are calculated the same way. -- jd 2026-12-14 */
+
+/* SWAR_ONES is a constant that is used to populate a byte into all slots in the
+   register. Example: 0x01010101 * 0x31 = 0x31313131 */
+#define SWAR_ONES 0x0101010101010101ULL
+
+/* SWAR_HIGH is a high bit in each slot. It may be used to mask results when
+   they overflow from one slot to another. ~ & | ^ never overflow, + - can. */
+#define SWAR_HIGH 0x8080808080808080ULL
+
+/* When two bytes are equal then MSB in each slot is 1, otherwise it is 0.
+
+   https://deepwiki.com/qlibs/swar/6.1-bit-manipulation-techniques contains
+   useful learning material, but proposed equality test is wrong. Roughly:
+
+   L1: A==B -> A^B==0 ;; mind the edge case A^B==0x80
+   L2: 0x7f+1         == 0x80
+   L3: ~(A^B | 0x80)  <= 0x7f
+   L4: ~0x80          == 0x7f
+   QED: ~((A^B)|0x80)+1 has 0x80 bit set only when A==B.
+
+   Edge case: A^B==0x80, then the bit is set even when A!=B.
+
+   --
+
+   L1: A==B -> A^B == 0              ;; X=A^B
+   H1: Y = (X & 0x7f) + 0x7f         ;; helper
+   L2: Y <= 0xfe                     ;; no overflow
+   L3: Y >= 0x7f                     ;; minimal bound
+   L4: Y == 0x7f <--> X&0x7f == 0  ;; ~high bits equal
+       Y >= 0x80 <--> X&0x7f != 0  ;; ~high bits different
+   L5: Y == 0x7f && Y|X == 0x7f <--> X&0x80 == 0  ;; ~high bits equal, high bit equal
+       Y == 0x7f && Y|X == 0xff <--> X&0x80 != 0  ;; ~high bits equal, high bit different
+   L6: Y|X == 0x7f <--> X==0 because of L3, L4 and L5, L2 protects other lanes
+   QED: ~(Y|X) has 0x80 bit set only when A==B
+
+*/
+static inline uint64_t
+swar64_cmpeq_u8(uint64_t match, uint64_t group)
+{
+  /* This version looks nice, but fails for A^B==0x80. */
+  /* return ~((match^group)|SWAR_HIGH)+SWAR_ONES; */
+  uint64_t x = match ^ group;
+  uint64_t y = (x & ~SWAR_HIGH) + ~SWAR_HIGH;
+  return ~(y|x);
+}
+
+/* Set only high bits of each byte. First we clear unrelated bits and then we
+   copy x with different offsets:
+
+     x <<  0 ; bit 0  ;
+   + x <<  7 ; bit 1  ; 0  + 8 - 1 = 14
+   + x << 14 ; bit 2  ; 7  + 8 - 1 = 21
+   + x << 21 ; bit 3  ; 21 + 8 - 1 = 28
+   ...
+   + x << 42 ; bit 6  ; 42 + 8 - 1 = 49
+   + x << 49 ; bit 7  ; done
+
+   In other words
+
+     x * 2^0 + x * 2^7 + x * 2^14 ...
+   = x * (2^49 + 2^42 + ... + 1)
+   = x * 0x2040810204081ULL
+
+   Our byte is the high one, so we shift by 56. */
+static inline uint8_t
+swar64_movemask_u8(uint64_t x)
+{
+  x &= SWAR_HIGH;
+  x *= 0x2040810204081ULL;
+  return x >> 56;
+}
+
+static inline unsigned int
+match_group8(uint64_t group, uint8_t mask)
+{
+  uint64_t match = mask * SWAR_ONES;
+  match = swar64_cmpeq_u8(match, group);
+  return swar64_movemask_u8(match);
+}
+
+static inline unsigned int
+ecl_match_group(const uint8_t *head, uint8_t mask)
+{
+  uint64_t lo = ecl_xxh3_read64(head);
+  uint64_t hi = ecl_xxh3_read64(head+8);
+  return match_group8(lo, mask) | match_group8(hi, mask) << 8;
+}
+
+static inline unsigned int
+ecl_match_ctrls(const uint8_t *head)
+{
+  uint64_t lo = ecl_xxh3_read64(head);
+  uint64_t hi = ecl_xxh3_read64(head+8);
+  return swar64_movemask_u8(lo) | swar64_movemask_u8(hi) << 8;
+}
+
 /* #elif defined(ECL_HTABLE_SWAR32) */
 #else  /* ECL_HTABLE_SCALAR */
 static inline unsigned int
-ecl_match_group(const uint8_t *head, const uint8_t mask)
+ecl_match_group(const uint8_t *head, uint8_t mask)
 {
   int idx;
   unsigned int match = 0;
