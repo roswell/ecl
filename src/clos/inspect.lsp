@@ -432,11 +432,11 @@ q (or Q):             quits the inspection.~%~
 
 (defmethod documentation ((object function) doc-type)
   (when (member doc-type '(t function))
-    (si::get-documentation object doc-type)))
+    (si::get-documentation object 'function)))
 
 (defmethod (setf documentation) (new-value (object function) doc-type)
   (when (member doc-type '(t function))
-    (si::set-documentation object doc-type new-value)))
+    (si::set-documentation object 'function new-value)))
 
 (defmethod documentation ((object slot-definition) doc-type)
   (when (member doc-type '(t function))
