@@ -155,21 +155,20 @@
       (push `(,(car m) macro ,(second m)) funs))
     (cons vars funs)))
 
-#+nil
+#+ (or)
 (defun environment-function (env fn)
-  (when env
-        (let ((entry (assoc fn (cdr env))))
-          (and entry
-               (eq (second entry) 'FUNCTION)
-               (third entry)))))
+  (declare (si::c-local))
+  (loop for entry in (cdr env)
+        when (and (consp entry) (eql (car entry) fn))
+          do (return (and (eql (second entry) 'FUNCTION)
+                          (third entry)))))
 
 (defun environment-macro (env macro)
   (declare (si::c-local))
-  (when env
-        (let ((entry (assoc macro (cdr env))))
-          (and entry
-               (eq (second entry) 'MACRO)
-               (third entry)))))
+  (loop for entry in (cdr env)
+        when (and (consp entry) (eql (car entry) macro))
+          do (return (and (eql (second entry) 'MACRO)
+                          (third entry)))))
 
 
 
