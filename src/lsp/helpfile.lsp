@@ -112,6 +112,9 @@ the help file."
   (when (not (or (stringp string) (null string)))
     (error "~S is not a valid documentation string" string))
   (let ((key 'documentation))
+    (when (functionp object)
+      (when (null (setq object (compiled-function-name object)))
+        (return-from set-documentation string)))
     (when (and object (listp object) (si::valid-function-name-p object))
       (setq object (second object) key 'setf-documentation))
     (if string
