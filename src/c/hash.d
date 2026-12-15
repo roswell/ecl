@@ -1115,7 +1115,11 @@ _ecl_make_htable(uint8_t sizepw, uint8_t rehash)
 #ifdef __SSE2__
 # define ECL_HTABLE_SSE2
 #else
-# define ECL_HTABLE_SWAR64
+# if ECL_FIXNUM_BITS <= 32
+#  define ECL_HTABLE_SWAR32
+# else
+#  define ECL_HTABLE_SWAR64
+# endif
 #endif
 
 #if defined(ECL_HTABLE_SSE2)
@@ -1237,8 +1241,58 @@ ecl_match_ctrls(const uint8_t *head)
   uint64_t hi = ecl_xxh3_read64(head+8);
   return swar64_movemask_u8(lo) | swar64_movemask_u8(hi) << 8;
 }
+#elif defined(ECL_HTABLE_SWAR32)
+#define SWAR_ONES 0x01010101
+#define SWAR_HIGH 0x80808080
+static inline uint32_t
+swar32_cmpeq_u8(uint32_t match, uint32_t group)
+{
+  uint32_t x = match ^ group;
+  uint32_t y = (x & ~SWAR_HIGH) + ~SWAR_HIGH;
+  return ~(y|x);
+}
 
-/* #elif defined(ECL_HTABLE_SWAR32) */
+static inline uint8_t
+swar32_movemask_u8(uint32_t x)
+{
+  x &= SWAR_HIGH;
+  x *= 0x204081u;
+  return x >> 28;
+}
+
+static inline unsigned int
+match_group4(uint32_t group, uint8_t mask)
+{
+  uint32_t match = mask * SWAR_ONES;
+  match = swar32_cmpeq_u8(match, group);
+  return swar32_movemask_u8(match);
+}
+
+static inline unsigned int
+ecl_match_group(const uint8_t *head, uint8_t mask)
+{
+  uint32_t q1 = ecl_xxh3_read32(head);
+  uint32_t q2 = ecl_xxh3_read32(head+4);
+  uint32_t q3 = ecl_xxh3_read32(head+8);
+  uint32_t q4 = ecl_xxh3_read32(head+12);
+  return match_group4(q1, mask)
+    | match_group4(q2, mask) << 4
+    | match_group4(q3, mask) << 8
+    | match_group4(q4, mask) << 12;
+}
+
+static inline unsigned int
+ecl_match_ctrls(const uint8_t *head)
+{
+  uint32_t q1 = ecl_xxh3_read32(head);
+  uint32_t q2 = ecl_xxh3_read32(head+4);
+  uint32_t q3 = ecl_xxh3_read32(head+8);
+  uint32_t q4 = ecl_xxh3_read32(head+12);
+  return swar32_movemask_u8(q1)
+    | swar32_movemask_u8(q2) << 4
+    | swar32_movemask_u8(q3) << 8
+    | swar32_movemask_u8(q4) << 12;
+}
 #else  /* ECL_HTABLE_SCALAR */
 static inline unsigned int
 ecl_match_group(const uint8_t *head, uint8_t mask)
