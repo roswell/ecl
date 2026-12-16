@@ -41,6 +41,23 @@
   (declare (ignore vv))
   (princ value *compiler-output1*))
 
+(defun wt-literal (form)
+  (etypecase form
+    ((or INTEGER STRING CHARACTER)
+     (princ form *compiler-output1*))
+    (FLOAT
+     (if (ext:float-nan-p form)
+         (if (minusp form)
+             (format *compiler-output1* "-INFINITY")
+             (format *compiler-output1* "INFINITY"))
+         (etypecase form
+           (SINGLE-FLOAT
+            (format *compiler-output1* "(float)~10,,,,,,'eG" form))
+           (DOUBLE-FLOAT
+            (format *compiler-output1* "~10,,,,,,'eG" form))
+           (LONG-FLOAT
+            (format *compiler-output1* "~,,,,,,'eEl" form)))))))
+
 (defun wt-number (value &optional vv)
   (declare (ignore vv))
   (wt value))
@@ -407,6 +424,7 @@
 ;;; (USES-VALUES RVAL) returns T. -- jd 2023-12-14
 
 (defun set-unknown-loc (destination loc)
+  (declare (ignore loc))
   (unknown-location 'set-loc destination))
 
 (defun set-loc (destination loc &aux fd)
@@ -415,7 +433,7 @@
          (funcall (gethash destination *set-loc-dispatch-table* 'set-unknown-loc)
                   loc))
         ((var-p destination)
-         (set-var loc destination))
+         (set-var destination loc))
         ((vv-p destination)
          (set-vv loc destination))
         ((atom destination)
@@ -459,12 +477,59 @@
          (wt-nl "cl_env_copy->values[0] = " (coerce-loc :object loc) ";")
          (wt-nl "cl_env_copy->nvalues = 1;"))))
 
-;;;
-;;; Foreign data
-;;;
+(defun set-var (var loc &aux (var-loc (var-loc var))) ;  ccb
+  (declare (si::c-local))
+  (unless (var-p var)
+    (baboon :format-control "set-var: ~s is not a variable."
+            :format-arguments (list var)))
+  (case (var-kind var)
+    (CLOSURE
+     (wt-nl)(wt-env var-loc)(wt " = " (coerce-loc (var-host-type var) loc) ";"))
+    (LEXICAL
+     (wt-nl)(wt-lex var-loc)(wt " = " (coerce-loc (var-host-type var) loc) ";"))
+    ((SPECIAL GLOBAL)
+     (if (safe-compile)
+         (wt-nl "ecl_cmp_setq(cl_env_copy," var-loc ",")
+         (wt-nl "ECL_SETQ(cl_env_copy," var-loc ","))
+     (wt (coerce-loc (var-host-type var) loc) ");"))
+    (t
+     (wt-nl var-loc " = " (coerce-loc (var-host-type var) loc) ";"))))
 
-(defun wt-ffi-data-ref (data ffi-tag)
-  (wt "ecl_foreign_data_ref_elt(&" data "," ffi-tag ")"))
+
+;;; VV (data segment)
 
-(defun wt-ffi-data-set (value data ffi-tag)
-  (wt "ecl_foreign_data_set_elt(&" data "," ffi-tag "," value ");"))
+(defun wt-vv-index (index permanent-p)
+  (declare (si::c-local))
+  (cond ((not (numberp index))
+         (wt index))
+        (permanent-p
+         (wt "VV[" index "]"))
+        (t
+         (wt "VVtemp[" index "]"))))
+
+(defun wt-vv-value (vv value)
+  (declare (si::c-local))
+  (cond
+    ((eql value CL:T)                      (wt "ECL_T"))
+    ((eql value CL:NIL)                    (wt "ECL_NIL"))
+    ((typep value 'fixnum *cmp-env*)          (wt-fixnum value vv))
+    ((typep value 'character *cmp-env*)       (wt-character value vv))
+    ((typep value 'float *cmp-env*)           (wt-number value vv))
+    ((typep value '(complex float) *cmp-env*) (wt-number value vv))
+    (t (baboon :format-control "wt-vv-value: ~s is not an immediate value, but has no VV index."
+               :format-arguments (list value)))))
+
+(defun wt-vv (vv-loc)
+  (declare (si::c-local))
+  (setf (vv-used-p vv-loc) t)
+  (let ((index (vv-location vv-loc)))
+    (if (null index)
+        (wt-vv-value vv-loc (vv-value vv-loc))
+        (wt-vv-index index (vv-permanent-p vv-loc)))))
+
+(defun set-vv (loc vv-loc)
+  (declare (si::c-local))
+  (setf (vv-used-p vv-loc) t)
+  (let ((index (vv-location vv-loc))
+        (permanent-p (vv-permanent-p vv-loc)))
+    (wt-nl) (wt-vv-index index permanent-p) (wt "=" (coerce-loc :object loc) ";")))

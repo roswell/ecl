@@ -9,16 +9,20 @@
 
 (in-package #:compiler)
 
-(defun c1labels (args) (c1labels/flet 'LABELS args))
+(defun c1labels (args)
+  (c1locals 'LABELS args))
 
-(defun c1flet (args) (c1labels/flet 'FLET args))
+(defun c1flet (args)
+  (c1locals 'FLET args))
 
-(defun c1labels/flet (origin args)
+(defun c1locals (origin args)
+  (declare (si::c-local))
   (check-args-number origin args 1)
   (let ((new-env (cmp-env-copy))
         (defs '())
         (local-funs '())
         (fnames '())
+        (labelsp (eq origin 'LABELS))
         body-c1form)
     ;; On a first round, we extract the definitions of the functions,
     ;; and build empty function objects that record the references to
@@ -40,7 +44,7 @@
 
     ;; Now we compile the functions, either in the current environment
     ;; or in an empty environment in which there are no new functions
-    (let ((*cmp-env* (cmp-env-copy (if (eq origin 'FLET) *cmp-env* new-env))))
+    (let ((*cmp-env* (cmp-env-copy (if labelsp new-env *cmp-env*))))
       (dolist (def (nreverse defs))
         (let ((fun (first def)))
           ;; The closure type will be fixed later on by COMPUTE-...
@@ -48,7 +52,7 @@
 
     ;; When we are in a LABELs form, we have to propagate the external
     ;; variables from one function to the other functions that use it.
-    (when (eq origin 'LABELS)
+    (when labelsp
       (loop for change = nil
             do (loop for f1 in local-funs
                      for vars = (fun-referenced-vars f1)
@@ -85,7 +89,7 @@
 
     (if local-funs
         (make-c1form* 'LOCALS :type (c1form-type body-c1form)
-                              :args local-funs body-c1form (eq origin 'LABELS))
+                              :args local-funs body-c1form labelsp)
         body-c1form)))
 
 (defun c1lambda (args)

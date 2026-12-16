@@ -9,12 +9,12 @@
 
 (in-package #:compiler)
 
-(defun c2locals (c1form funs body labels ;; labels is T when deriving from labels
+(defun c2locals (c1form funs body labelsp
                  &aux
                    (*env* *env*)
                    (*inline-blocks* 0)
                    (*env-lvl* *env-lvl*))
-  (declare (ignore c1form labels))
+  (declare (ignore c1form labelsp))
   ;; create location for each function which is returned, either in lexical:
   (loop with env-grows = nil
         with closed-vars = '()
@@ -28,7 +28,7 @@
                   (setq env-grows (var-ref-ccb var))))
                (otherwise
                 (maybe-open-inline-block)
-                (bind (next-lcl) var)
+                (c2bind-loc var (next-lcl))
                 (wt-nl "cl_object " *volatile* var ";")))
         finally
            ;; if we have closed variables
@@ -38,14 +38,14 @@
                (wt "cl_object " *volatile* "env" (incf *env-lvl*) " = env" env-lvl ";")))
            ;; bind closed locations because of possible circularities
            (loop for var in closed-vars
-                 do (bind *vv-nil* var)))
+                 do (c2bind-loc var *vv-nil*)))
   ;; create the functions:
   (map nil #'update-function-env funs)
   ;; - then assign to it
   (loop for fun in funs
         for var = (fun-var fun)
         when (plusp (var-ref var))
-          do (set-var (list 'MAKE-CCLOSURE fun) var))
+          do (set-loc var (list 'MAKE-CCLOSURE fun)))
   (c2expr body)
   (close-inline-blocks))
 
@@ -66,6 +66,31 @@
            (fun-env fun) 0)))
   (register-function fun))
 
+(defun push-fun-debug-lexical-env (vars)
+  (declare (si::c-local))
+  (setf *ihs-used-p* t)
+  ;; Generate two tables, a static one with information about the variables,
+  ;; including name and type, and dynamic one, which is a vector of pointer to
+  ;; the variables.
+  (progn ;; ecl_descriptors[]
+    (wt-nl "static const struct ecl_var_debug_info _ecl_descriptors[]={")
+    (loop for var in vars
+          for i from 0 do
+            (let ((name (let ((*package* (find-package "KEYWORD")))
+                          (format nil "\"~S\"" (var-name var))))
+                  (code (locative-type-from-var-kind (var-kind var))))
+              (wt-nl (if (zerop i) "{" ",{") name "," code "}")))
+    (wt "};"))
+  (progn ;; _ecl_debug_info_raw[]
+    (wt-nl "const cl_index _ecl_debug_info_raw[]={")
+    (wt-nl "(cl_index)(ECL_NIL),(cl_index)(_ecl_descriptors)")
+    (loop for var in vars
+          do (wt ",(cl_index)(&" (var-loc var) ")"))
+    (wt "};"))
+  ;; _ecl_debug_env
+  (wt-nl "ecl_def_ct_vector(_ecl_debug_env,ecl_aet_index,_ecl_debug_info_raw,"
+         (+ 2 (length vars)) ",,);"))
+
 #| Steps:
  1. defun creates declarations for requireds + va_alist
  2. c2lambda-expr adds declarations for:
@@ -81,30 +106,40 @@
     the caller asks for it.
 |#
 
-(defun c2lambda-expr
-    (lambda-list body cfun fname description use-narg required-lcls closure-type
-     optional-type-check-forms keyword-type-check-forms
-     c-compatible-variadic-signature
-     &aux (requireds (first lambda-list))
-       (optionals (second lambda-list))
-       (rest (third lambda-list)) rest-loc
-       (key-flag (fourth lambda-list))
-       (keywords (fifth lambda-list))
-       (allow-other-keys (sixth lambda-list))
-       (nreq (length requireds))
-       (nopt (/ (length optionals) 3))
-       (nkey (/ (length keywords) 4))
-       (varargs (or optionals rest key-flag allow-other-keys
-                    (and c-compatible-variadic-signature requireds)))
-       (fname-in-ihs-p (or (policy-debug-variable-bindings)
-                           (and (policy-debug-ihs-frame)
-                                (or description fname))))
-       simple-varargs
-       (*permanent-data* t)
-       (*unwind-exit* *unwind-exit*)
-       (*env* *env*)
-       (*inline-blocks* 0)
-       (last-arg))
+(defun c2lambda-expr (fun lambda-list body
+                      &aux
+                        ;; function properties
+                        (cfun (fun-cfun fun))
+                        (fname (fun-name fun))
+                        (description (fun-description fun))
+                        (use-narg (fun-needs-narg fun))
+                        (required-lcls (fun-required-lcls fun))
+                        (closure-type (fun-closure fun))
+                        (optional-type-check-forms (fun-optional-type-check-forms fun))
+                        (keyword-type-check-forms (fun-keyword-type-check-forms fun))
+                        (c-compatible-variadic-signature (fun-c-compatible-variadic-signature fun))
+                        ;; destructured lambda list
+                        (requireds (first lambda-list))
+                        (optionals (second lambda-list))
+                        (rest (third lambda-list)) rest-loc
+                        (key-flag (fourth lambda-list))
+                        (keywords (fifth lambda-list))
+                        (allow-other-keys (sixth lambda-list))
+                        ;; handler variables and flags
+                        (nreq (length requireds))
+                        (nopt (/ (length optionals) 3))
+                        (nkey (/ (length keywords) 4))
+                        (varargs (or optionals rest key-flag allow-other-keys
+                                     (and c-compatible-variadic-signature requireds)))
+                        (fname-in-ihs-p (or (policy-debug-variable-bindings)
+                                            (and (policy-debug-ihs-frame)
+                                                 (or description fname))))
+                        simple-varargs
+                        ;; compiler state
+                        (*permanent-data* t)
+                        (*unwind-exit* *unwind-exit*)
+                        (*env* *env*)
+                        (*inline-blocks* 0))
   (declare (fixnum nreq nkey))
 
   (if (and fname ;; named function
@@ -115,8 +150,8 @@
            (null optionals)  ;; no optionals,
            (null rest)       ;; no rest parameter, and
            (null key-flag))  ;; no keywords.
-    (setf *tail-recursion-info* (cons *tail-recursion-info* requireds))
-    (setf *tail-recursion-info* nil))
+      (setf *tail-recursion-info* (cons *tail-recursion-info* requireds))
+      (setf *tail-recursion-info* nil))
 
   ;; check number of arguments
   (wt-maybe-check-num-arguments use-narg
@@ -198,45 +233,55 @@
 
   ;; Bind required arguments. Produces C statements for unboxed
   ;; variables, which is why it is done after all declarations.
-  (mapc #'bind required-lcls requireds)
+  (mapc #'c2bind-loc requireds required-lcls)
 
   (when fname-in-ihs-p
     (let ((fname (get-object (or description fname) :test #'equal)))
       (open-inline-block)
       (setf *ihs-used-p* t)
       (push 'IHS *unwind-exit*)
-      (when (policy-debug-variable-bindings)
-        (build-debug-lexical-env (reverse requireds) t))
+      (ext:when-let ((debug-vars (debug-lexical-env-vars (reverse requireds))))
+        (push-fun-debug-lexical-env debug-vars))
       (wt-nl "ecl_ihs_push(cl_env_copy,&ihs," fname ",ECL_NIL,_ecl_debug_env);")))
+
+  ;; When binding optional and keyword parameters, we have duplicate calls to
+  ;; BIND to assign default value when the argument is not present, i.e:
+  ;;
+  ;;   if(i>=narg) BIND
+  ;;   else        BIND
+  ;;
+  ;; that may result in duplicate 'BDS-BIND entries in *UNWIND-EXIT* and in too
+  ;; many calls bds_unwind1(). To avoid that we rebind *UNWIND-EXIT* in one
+  ;; branch and discard erroneous entries.
 
   ;; Bind optional parameters as long as there remain arguments.
   (when optionals
-    ;; When binding optional values, we use two calls to BIND. This means
-    ;; 'BDS-BIND is pushed twice on *unwind-exit*, which results in two calls
-    ;; to bds_unwind1(), which is wrong. A simple fix is to save *unwind-exit*
-    ;; which is what we do here.
     (let ((va-arg-loc (if simple-varargs 'VA-ARG 'CL-VA-ARG)))
       ;; counter for optionals
-      (with-lexical-scope ()
+      (with-inline-blocks ()
+        (open-inline-block)
         (wt-nl "int i = " nreq ";")
         (do ((opt optionals (cdddr opt))
              (type-check optional-type-check-forms (cdr type-check)))
             ((endp opt))
-          (wt-nl "if (i >= narg) {")
-          (let ((*opened-c-braces* (1+ *opened-c-braces*)))
-            (bind-init (second opt) (first opt))
-            (when (third opt)
-              (bind *vv-nil* (third opt))))
-          (wt-nl "} else {")
-          (let ((*opened-c-braces* (1+ *opened-c-braces*))
-                (*unwind-exit* *unwind-exit*))
-            (wt-nl "i++;")
-            (bind va-arg-loc (first opt))
-            (if (car type-check)
+          (let ((var (first opt))
+                (init (second opt))
+                (flag (third opt)))
+            (wt-nl "if (i >= narg) {")
+            (let ((*opened-c-braces* (1+ *opened-c-braces*)))
+              (c2bind-init var init)
+              (when flag
+                (c2bind-loc flag *vv-nil*)))
+            (wt-nl "} else {")
+            (let ((*opened-c-braces* (1+ *opened-c-braces*))
+                  (*unwind-exit* *unwind-exit*))
+              (wt-nl "i++;")
+              (c2bind-loc var va-arg-loc)
+              (when (car type-check)
                 (c2expr* (car type-check)))
-            (when (third opt)
-              (bind *vv-t* (third opt))))
-          (wt-nl "}")))))
+              (when flag
+                (c2bind-loc flag *vv-t*)))
+            (wt-nl "}"))))))
 
   (when (or rest key-flag allow-other-keys)
     (cond ((not (or key-flag allow-other-keys))
@@ -250,15 +295,20 @@
                   (wt-nl "cl_parse_key(args,0,NULL,NULL")))
            ;; This explicit coercion is required to remove the "volatile"
            ;; declaration on some variables.
-           (if rest (wt ",(cl_object*)&" rest-loc) (wt ",NULL"))
-           (wt (if allow-other-keys ",TRUE);" ",FALSE);"))))
+           (if rest
+               (wt ",(cl_object*)&" rest-loc)
+               (wt ",NULL"))
+           (if allow-other-keys
+               (wt ",TRUE);")
+               (wt ",FALSE);"))))
     (when rest
-      (bind rest-loc rest)))
+      (c2bind-loc rest rest-loc)))
 
   (when varargs
     (wt-nl (if simple-varargs "va_end(args);" "ecl_va_end(args);")))
 
   ;;; Bind keywords.
+  ;;; Keys are bound from a variable assigned while binding &rest parameters.
   (do ((kwd keywords (cddddr kwd))
        (all-kwd nil)
        (KEYVARS[i] `(KEYVARS 0))
@@ -279,7 +329,7 @@
              ;; no initform
              ;; ECL_NIL has been set in keyvars if keyword parameter is not supplied.
              (setf (second KEYVARS[i]) i)
-             (bind KEYVARS[i] var)
+             (c2bind-loc var KEYVARS[i])
              (when (car type-check)
                (c2expr* (car type-check))))
             (t
@@ -288,17 +338,17 @@
              (wt-nl "if (Null(") (wt-loc KEYVARS[i]) (wt ")) {")
              (let ((*unwind-exit* *unwind-exit*)
                    (*opened-c-braces* (1+ *opened-c-braces*)))
-               (bind-init init var))
+               (c2bind-init var init))
              (wt-nl "} else {")
              (let ((*opened-c-braces* (1+ *opened-c-braces*)))
                (setf (second KEYVARS[i]) i)
-               (bind KEYVARS[i] var)
+               (c2bind-loc var KEYVARS[i])
                (when (car type-check)
                  (c2expr* (car type-check))))
              (wt-nl "}")))
       (when flag
         (setf (second KEYVARS[i]) (+ nkey i))
-        (bind KEYVARS[i] flag))))
+        (c2bind-loc flag KEYVARS[i]))))
   (when *tail-recursion-info*
     (setf *tail-recursion-mark* (next-label t))
     (push *tail-recursion-mark* *unwind-exit*)
@@ -306,21 +356,3 @@
   ;;; Now the parameters are ready, after all!
   (c2expr body)
   (close-inline-blocks))
-
-(defun wt-maybe-check-num-arguments (use-narg minarg maxarg fname)
- (when (and (policy-check-nargs) use-narg)
-   (flet ((wrong-num-arguments ()
-            (if fname
-                (wt " FEwrong_num_arguments(" (get-object fname :test #'equal) ");")
-                (wt " FEwrong_num_arguments_anonym();"))))
-     (if (and maxarg (= minarg maxarg))
-         (progn (wt-nl "if (ecl_unlikely(narg!=" minarg "))")
-                (wrong-num-arguments))
-         (progn
-           (when (plusp minarg)
-             (wt-nl "if (ecl_unlikely(narg<" minarg "))")
-             (wrong-num-arguments))
-           (when maxarg
-             (wt-nl "if (ecl_unlikely(narg>" maxarg "))")
-             (wrong-num-arguments)))))
-   (open-inline-block)))
