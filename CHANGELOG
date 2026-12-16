@@ -27,6 +27,9 @@
     install ECL on the preferred destination (specified with "--prefix"
     parameter given to configure script).
 
+  - Hash table weakness :KEY-OR-VALUE behaves the same as :KEY-AND-VALUE.
+    This will be fixed when libgc implements [[https://en.wikipedia.org/wiki/Ephemeron][ephemerons]].
+
 * Pending changes since 26.5.5
 
 - added a new file CONTRIBUTING that outlines expected practices
@@ -109,6 +112,14 @@
   annotation is also removed
 
 - bugfix: (SETF DOCUMENTATION) does modify now the object's docstring
+
+- incompatible change: ecl_remhash returns ECL_T or ECL_NIL instead of bool
+
+- performance: a new hash table implementation based on swiss hash table
+  design. On supported platforms uses SSE2 for faster iteration
+
+- performance: specializations for hash table using SWAR64 and SWAR32 -
+  SIMD in a register
 
 * 26.5.5 changes since 26.3.27
 
