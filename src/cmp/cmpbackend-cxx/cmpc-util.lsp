@@ -207,11 +207,6 @@
      ,@body
      (close-inline-blocks)))
 
-(defmacro with-lexical-scope (() &body body)
-  `(with-inline-blocks ()
-     (open-inline-block)
-     ,@body))
-
 
 ;;; *LAST-LABEL* holds the label# of the last used label. This is used by the
 ;;; code generator to avoid duplicated labels in the same scope.
@@ -247,23 +242,51 @@
 ;;; RETURN-FROM to intercept the control and eval UNWIND-PROTECT cleanup forms.
 ;;; ecl_frs_pop is emited by the exit manager or the caller. -- jd 2023-11-19
 (defmacro with-unwind-frame ((tag) handler-form &body body)
-  `(with-lexical-scope ()
-     (let ((*unwind-exit* (list* 'FRAME *unwind-exit*)))
-       (wt-nl "ecl_frs_push(cl_env_copy," ,tag ");")
-       (wt-nl "if (__ecl_frs_push_result!=0) {")
-       ,handler-form
-       ,@(when body
-           `((wt-nl "} else {")
-             ,@body))
-       (wt-nl "}"))))
+  `(let ((*unwind-exit* (list* 'FRAME *unwind-exit*)))
+     (open-inline-block)
+     (wt-nl "ecl_frs_push(cl_env_copy," ,tag ");")
+     (wt-nl "if (__ecl_frs_push_result!=0) {")
+     ,handler-form
+     ,@(when body
+         `((wt-nl "} else {")
+           ,@body))
+     (wt-nl "}")
+     (close-inline-block)))
 
-(defmacro with-stack-frame ((var &optional loc) &body body)
+(defmacro with-stack-frame ((var) &body body)
   (ext:with-gensyms (hlp)
-    `(with-lexical-scope ()
-       (let* ((,var ,(or loc "_ecl_inner_frame"))
+    `(progn
+       (open-inline-block)
+       (let* ((,var "_ecl_inner_frame")
               (,hlp "_ecl_inner_frame_aux")
               (*unwind-exit* (list* (list 'STACK ,var) *unwind-exit*)))
          (wt-nl "ecl_object " ,hlp ";")
          (wt-nl *volatile* "cl_object " ,var
                 "=ecl_stack_frame_open(cl_env_copy,(cl_object)&" ,hlp ",0);")
-         ,@body))))
+         ,@body)
+       (close-inline-block))))
+
+
+;;; Local variable debugging support. Shared by C2LET and C2LAMBDA-EXPR.
+
+(defun locative-type-from-var-kind (kind)
+  (cdr (assoc kind
+              '((:object . "_ecl_object_loc")
+                (:fixnum . "_ecl_fixnum_loc")
+                (:char . "_ecl_base_char_loc")
+                (:float . "_ecl_float_loc")
+                (:double . "_ecl_double_loc")
+                (:long-double . "_ecl_long_double_loc")
+                (:csfloat . "_ecl_csfloat_loc")
+                (:cdfloat . "_ecl_cdfloat_loc")
+                (:clfloat . "_ecl_clfloat_loc")
+                #+sse2 (:int-sse-pack . "_ecl_int_sse_pack_loc")
+                #+sse2 (:float-sse-pack . "_ecl_float_sse_pack_loc")
+                #+sse2 (:double-sse-pack . "_ecl_double_sse_pack_loc")
+                ((special global closure lexical) . NIL)))))
+
+(defun debug-lexical-env-vars (vars)
+  ;; Filter out variables that we know how to store in the debug information
+  ;; table. This excludes among other things closures and special variables.
+  (and (policy-debug-variable-bindings)
+       (remove-if-not #'locative-type-from-var-kind vars)))

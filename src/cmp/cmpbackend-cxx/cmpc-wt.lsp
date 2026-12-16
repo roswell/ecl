@@ -13,26 +13,11 @@
 (in-package "COMPILER")
 
 (defun wt1 (form)
-  (cond ((not (floatp form))
-         (typecase form
-           ((or INTEGER STRING CHARACTER)
-            (princ form *compiler-output1*))
-           (VAR (wt-var form))
-           (t (wt-loc form))))
-        ((ext:float-nan-p form)
-         (format *compiler-output1* "NAN"))
-        ((ext:float-infinity-p form)
-         (if (minusp form)
-             (format *compiler-output1* "-INFINITY")
-             (format *compiler-output1* "INFINITY")))
-        (T
-         (typecase form
-           (SINGLE-FLOAT
-            (format *compiler-output1* "(float)~10,,,,,,'eG" form))
-           (DOUBLE-FLOAT
-            (format *compiler-output1* "~10,,,,,,'eG" form))
-           (LONG-FLOAT
-            (format *compiler-output1* "~,,,,,,'eEl" form))))))
+  (typecase form
+    ((or FLOAT INTEGER STRING CHARACTER)
+     (wt-literal form))
+    (otherwise
+     (wt-loc form))))
 
 (defun wt-h1 (form)
   (let ((*compiler-output1* *compiler-output2*))
@@ -97,10 +82,6 @@
         (wt-nl-indent)
         (wt1 #\}))
       (baboon :format-control "Mismatch in C blocks")))
-
-(defmacro with-indentation (&body body)
-  `(let ((*opened-c-braces* (1+ *opened-c-braces*)))
-     ,@body))
 
 ;;;
 ;;; LABELS AND JUMPS
@@ -219,3 +200,75 @@
                       when (member c '(#\# #\@))
                         collect c
                       collect c))))
+
+;;;
+;;; Variables
+;;;
+
+(defun wt-var (var)
+  (declare (type var var))
+  (let ((var-loc (var-loc var)))
+    (case (var-kind var)
+      (CLOSURE (wt-env var-loc))
+      (LEXICAL (wt-lex var-loc))
+      ((SPECIAL GLOBAL)
+       (if (safe-compile)
+           (wt "ecl_cmp_symbol_value(cl_env_copy," var-loc ")")
+           (wt "ECL_SYM_VAL(cl_env_copy," var-loc ")")))
+      (t (wt var-loc)))))
+
+(defun wt-lcl (lcl)
+  (unless (numberp lcl)
+    (baboon :format-control "wt-lcl: ~s NaN"
+            :format-arguments (list lcl)))
+  (wt "v" lcl))
+
+(defun wt-lcl-loc (lcl &optional type name)
+  (declare (ignore type))
+  (unless (numberp lcl)
+    (baboon :format-control "wt-lcl-loc: ~s NaN"
+            :format-arguments (list lcl)))
+  (wt "v" lcl name))
+
+(defun wt-lex (lex)
+  (if (consp lex)
+      (wt "lex" (car lex) "[" (cdr lex) "]")
+      (wt-lcl lex)))
+
+(defun wt-temp (temp)
+  (wt "T" temp))
+
+;;; reference to variable of inner closure.
+(defun wt-env (clv)
+  (wt "ECL_CONS_CAR(CLV" clv ")"))
+
+;;;
+;;; Functions
+;;;
+(defun wt-maybe-check-num-arguments (use-narg minarg maxarg fname)
+  (when (and (policy-check-nargs) use-narg)
+    (flet ((wrong-num-arguments ()
+             (if fname
+                 (wt " FEwrong_num_arguments(" (get-object fname :test #'equal) ");")
+                 (wt " FEwrong_num_arguments_anonym();"))))
+      (if (and maxarg (= minarg maxarg))
+          (progn (wt-nl "if (ecl_unlikely(narg!=" minarg "))")
+                 (wrong-num-arguments))
+          (progn
+            (when (plusp minarg)
+              (wt-nl "if (ecl_unlikely(narg<" minarg "))")
+              (wrong-num-arguments))
+            (when maxarg
+              (wt-nl "if (ecl_unlikely(narg>" maxarg "))")
+              (wrong-num-arguments)))))
+    (open-inline-block)))
+
+;;;
+;;; Foreign data
+;;;
+
+(defun wt-ffi-data-ref (data ffi-tag)
+  (wt "ecl_foreign_data_ref_elt(&" data "," ffi-tag ")"))
+
+(defun wt-ffi-data-set (value data ffi-tag)
+  (wt "ecl_foreign_data_set_elt(&" data "," ffi-tag "," value ");"))
