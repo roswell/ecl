@@ -1373,6 +1373,8 @@ _ecl_search_htable(cl_htable ht, cl_object key)
   ecl_internal_error("hash-table: the hash table is full.");
 }
 
+/* Upsert means "update or insert" -- when the key is present, then we update
+   the entry value. Otherwise we insert the element. */
 static inline cl_object
 _ecl_upsert_htable(cl_htable ht, cl_object key, cl_object val)
 {
@@ -1460,6 +1462,10 @@ _ecl_delete_htable(cl_htable ht, cl_object key)
   ecl_internal_error("hash-table: the hash table is full.");
 }
 
+/* Insert the element unconditionally into the hash table and it doesn't check
+   whether the key already exists. This operation is useful when we have already
+   performed the lookup (thread-local caches) or when we are inserting unique
+   entries (rehashing and deserialization). */
 static void
 _ecl_insert_htable(cl_htable ht, cl_object key, cl_object val)
 {
