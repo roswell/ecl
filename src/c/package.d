@@ -115,7 +115,7 @@ symbol_add_package(cl_object s, cl_object p)
 #define loop_across_htable_unsafe(record, hashtable) do {               \
   ecl_htable *_ecl_ht = hashtable->hash.table;                          \
   uint8_t *_ecl_head = _ecl_ht->ctrl;                                   \
-  cl_index _ecl_idx, _ecl_size = ecl_htable_size(_ecl_ht);              \
+  cl_index _ecl_idx, _ecl_size = _ecl_ht->size;                         \
   ecl_hentry *record;                                         \
   if (!_ecl_ht->fill) break;                                            \
   for(_ecl_idx=0; _ecl_idx<_ecl_size; _ecl_idx++) {                     \
