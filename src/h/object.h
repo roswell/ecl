@@ -443,7 +443,7 @@ struct ecl_hashtable {          /*  hash table header  */
 #define ecl_ht_test(ht) ((ht)->hash.table->test)
 #define ecl_ht_weak(ht) ((ht)->hash.table->weak)
 #define ecl_ht_fill(ht) ((ht)->hash.table->fill)
-#define ecl_ht_size(ht) ecl_htable_size((ht)->hash.table)
+#define ecl_ht_size(ht) ((ht)->hash.table->size)
 #define ecl_ht_data(ht) ((ht)->hash.table->data)
 
 #define ecl_ht_generic_test(ht) ecl_htable_generic_test((ht)->hash.table)
