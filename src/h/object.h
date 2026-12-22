@@ -437,6 +437,8 @@ enum ecl_htweak {
 struct ecl_hashtable {          /*  hash table header  */
         _ECL_HDR1(sync);
         ecl_htable *table;
+        cl_object rehash_size;
+        cl_object rehash_threshold;
         cl_object sync_lock;    /*  synchronization lock  */
 };
 
@@ -448,8 +450,8 @@ struct ecl_hashtable {          /*  hash table header  */
 
 #define ecl_ht_generic_test(ht) ecl_htable_generic_test((ht)->hash.table)
 #define ecl_ht_generic_hash(ht) ecl_htable_generic_hash((ht)->hash.table)
-#define ecl_ht_rehash_size(ht)  ecl_make_single_float(ecl_htable_rehash_size((ht)->hash.table))
-#define ecl_ht_rehash_threshold(ht) ecl_make_single_float(ecl_htable_rehash_threshold((ht)->hash.table))
+#define ecl_ht_rehash_size(ht) ((ht)->hash.rehash_size)
+#define ecl_ht_rehash_threshold(ht) ((ht)->hash.rehash_threshold)
 #define ecl_ht_sync_lock(ht) ((ht)->hash.sync_lock)
 
 typedef enum {                  /*  array element type  */

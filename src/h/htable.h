@@ -59,11 +59,11 @@ typedef struct ecl_hashtable_entry {
 
 /* The header occupies exactly 64B on 64bit system and 32B on 32bit system:
 
-   [head] table header packing test, weakness, size and rehash properties
+   [head] table header packing test and weakness
    [slot] general-purpose entries that are at a disposal of the client. For hash
           tables we may store metadata like a generic test/hash, while for cache
           we may store hot entries for quick lookup (gf dispatch).
-
+   [size] is the size of storage allocated for the table
    [fill] is the number of records in the table
    [left] is the number of free spots left before growing
    [ctrl] is an array containing record metadata
@@ -85,26 +85,12 @@ typedef struct ecl_hashtable_entry {
    when we rehash the table without confusing clients with inconsistent state.
 */
 
-/* Compare with _ECL_HDR. Here we ensure that the header is aligned to a single
-   word boundary. We fit size and rehash values in uint8_t to make room slots in
-   the header.
-
-   test, weak -- ecl_httest and ecl_htweak enum values
-   sizepw -- represents the hash table capacity (2^sizepw)
-   rehash -- ecl_htsize_rehash | ecl_htsize_threshold
-
-   There is also an important invariant about sizepw. To make probing the table
-   with entries easier, when data is allocated then always sizepw>=4. Invariant
-   is important to scan entries in groups of 16. General purpose hash tables
-   will always have sizepw>=4, while gf-caches, when empty, can assign here a
-   lower value. */
-
 #if ECL_FIXNUM_BITS <= 32
 # define _ECL_HTT_HDR \
-  uint8_t test, weak, rehash, padding[1]
+  uint8_t test, weak, padding[2]
 #else
 # define _ECL_HTT_HDR \
-  uint8_t test, weak, rehash, padding[5]
+  uint8_t test, weak, padding[6]
 #endif
 
 typedef struct {
@@ -120,14 +106,6 @@ typedef struct {
 /* Accessors for general-purpose hash tables. */
 #define ecl_htable_generic_test(ht) ((ht)->slot[0])
 #define ecl_htable_generic_hash(ht) ((ht)->slot[1])
-
-/* rehash represents rehash-size and rehash-threshold tightly packed in uint8_t:
-
- - two lowest bits represent the rehash-size (x2, x4, x8, x16)
- - six higher bits represent the threshold (1-64 scaled to (0,1]) */
-#define ecl_htable_rehash_size(ht)      (2 << (((ht)->rehash) & 3))
-#define ecl_htable_rehash_threshold(ht) ((((ht)->rehash>>2)+1)/64.0)
-#define ecl_htable_size(ht) ((ht)->size)
 
 #define ECL_CONTROLBIT 0x80         /* denotes special meaning */
 #define ECL_FINGERMASK 0x7F         /* a mask for the fingerprint  */
