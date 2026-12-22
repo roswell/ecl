@@ -22,10 +22,6 @@
    want to implement lock-less thread-safe variants. They are not needed for
    generic function dispatch cache, because these caches are thread-local.
 
-   FIXME currently the implementation focuses 64bit platforms (it will work on
-   32bit, but structures may be not cache-line aligned). Unless stated otherwise
-   all comments and diagrams are written with 64bit in mind.
-
    -- jd 2026-09-24 */
 
 #ifndef ECL_HTABLE_H
@@ -105,15 +101,16 @@ typedef struct ecl_hashtable_entry {
 
 #if ECL_FIXNUM_BITS <= 32
 # define _ECL_HTT_HDR \
-  uint8_t test, weak, sizepw, rehash
+  uint8_t test, weak, rehash, padding[1]
 #else
 # define _ECL_HTT_HDR \
-  uint8_t test, weak, sizepw, rehash, padding[4]
+  uint8_t test, weak, rehash, padding[5]
 #endif
 
 typedef struct {
   _ECL_HTT_HDR;
-  cl_object slot[3];            /* client-dependent slots */
+  cl_object slot[2];            /* client-dependent slots */
+  cl_index size;                /* current total size of the hash table */
   cl_index fill;                /* #records in the table (no tombstones) */
   cl_index left;                /* #slots available before resize */
   uint8_t *ctrl;                /* per-entry control bytes */
@@ -128,13 +125,9 @@ typedef struct {
 
  - two lowest bits represent the rehash-size (x2, x4, x8, x16)
  - six higher bits represent the threshold (1-64 scaled to (0,1]) */
-#define ecl_htable_size(ht)             (((cl_index)1)<<(ht)->sizepw)
 #define ecl_htable_rehash_size(ht)      (2 << (((ht)->rehash) & 3))
 #define ecl_htable_rehash_threshold(ht) ((((ht)->rehash>>2)+1)/64.0)
-
-/* In practice we will exhaust the memory much earlier. This maximum is defined
-   to avoid UB when we shift bits. */
-#define ECL_HTABLE_MAX_SIZEPW (ECL_FIXNUM_BITS-6)
+#define ecl_htable_size(ht) ((ht)->size)
 
 #define ECL_CONTROLBIT 0x80         /* denotes special meaning */
 #define ECL_FINGERMASK 0x7F         /* a mask for the fingerprint  */
@@ -173,7 +166,7 @@ ecl_hash_fingerprint(uint64_t hash)
 static inline cl_index
 ecl_hash_group_index(uint64_t hash, cl_index size)
 {
-  return (cl_index)((hash & (size-1)) & ~(cl_index)15);
+  return (cl_index)((hash%size) & ~(cl_index)15);
 }
 
 #endif /* ECL_HTABLE_H */

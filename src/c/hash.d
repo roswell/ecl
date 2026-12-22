@@ -1045,19 +1045,25 @@ hash_test(cl_htable ht, cl_hashkey hash, cl_object key, cl_hentry record)
 #define _ecl_hash_test(ht,hash,key,record) \
   (key==record->key || hash_test(ht,hash,key,record))
 
+
+#define xxx_size(pw) (((cl_index)1)<<pw)
+
 static inline cl_index
 _ecl_htable_limit(cl_htable ht)
 {
-  uint8_t sizepw = ht->sizepw;
-  uint8_t threshold = (ht->rehash>>2)+1;
-  /* examples:
-     size=2^5= 32, threshold=48, limit=48>>1 = 24
-     size=2^6= 64, threshold=48, limit=48<<0 = 48
-     size=2^7=128, threshold=48, limit=48<<1 = 96 */
-  cl_index limit = (sizepw < 6)
-    ? ((cl_index)threshold >> (6-sizepw))
-    : ((cl_index)threshold << (sizepw-6));
+  cl_index size = ecl_htable_size(ht);
+  float threshold = ecl_htable_rehash_threshold(ht);
+  cl_index limit = size*threshold;
   return limit;
+}
+
+static inline cl_index
+_ecl_htable_rsize(cl_htable ht)
+{
+  cl_index size = ecl_htable_size(ht);
+  cl_index rehash_size = ecl_htable_rehash_size(ht);
+  cl_index rsize = size*rehash_size;
+  return rsize;
 }
 
 static inline void
@@ -1072,16 +1078,11 @@ _ecl_clear_htable(cl_htable ht)
 }
 
 static cl_htable
-_ecl_make_htable(uint8_t sizepw, uint8_t rehash)
+_ecl_make_htable(cl_index size, uint8_t rehash)
 {
   /* INV hash tables always have size>0 (unlike gf-cache). */
   cl_htable ht = ecl_alloc(sizeof(ecl_htable));
-  cl_index size;
   uint8_t threshold = (rehash>>2)+1;
-  if(sizepw<4) sizepw=4;
-  else if(sizepw>ECL_HTABLE_MAX_SIZEPW)
-    FEerror("make-hash-table: size 2^~a is too big.",
-            1, ecl_make_fixnum(sizepw));
   /* Ensure that 2 <= limit <= size. That also implies invariant
      2*size*threshold/64 > size*threshold/64 holds (limit grows). */
   if (threshold<8)      threshold = 8;
@@ -1089,9 +1090,8 @@ _ecl_make_htable(uint8_t sizepw, uint8_t rehash)
   rehash = (uint8_t)((rehash & 3) | ((threshold - 1) << 2));
   ht->test = ecl_htt_eql;
   ht->weak = ecl_htt_not_weak; /* stronk! */
-  ht->sizepw = sizepw;
+  ht->size = size;
   ht->rehash = rehash;
-  size = ecl_htable_size(ht);
   ht->ctrl = ecl_alloc_atomic(size);
   ht->data = ecl_alloc(size*sizeof(ecl_hentry));
   _ecl_clear_htable(ht);
@@ -1345,7 +1345,7 @@ ecl_match_ctrls(const uint8_t *head)
        _match && (((idx)=ecl_ctz(_match)+index) || 1);   \
        _match = _match&(_match-1))
 
-#define end_loop_htable_groups() index = (index+16)&(size-1); }} while(0)
+#define end_loop_htable_groups() index = (index+16)%size; }} while(0)
 
 static inline cl_object
 _ecl_search_htable(cl_htable ht, cl_object key)
@@ -1492,25 +1492,24 @@ _ecl_rehash_htable(cl_htable ht)
 {
   cl_index size = ecl_htable_size(ht);
   cl_index limit = _ecl_htable_limit(ht);
-  uint8_t sizepw = ht->sizepw;
   uint8_t rehash_pw = ((ht->rehash)&3) + 1;
   /* We grow the table when >=75% is filled (converserly <=25% of space may be
      reclaimed from tombtstones). Otherwise we allocate the table of the same
      size and fill it only with live entries. */
-  uint8_t new_sizepw = (ht->fill >= limit - (limit>>2))
-    ? (sizepw + rehash_pw)
-    : (sizepw);
+  cl_index hsize = (ht->fill >= limit - (limit>>2))
+    ? _ecl_htable_rsize(ht) : size;
   ecl_hentry record_aux, *record;
   cl_htable new_table;
   cl_index index = 0;
   cl_index idx;
+
   (void)record_aux;
-  new_table = _ecl_make_htable(new_sizepw, ht->rehash);
+  new_table = _ecl_make_htable(hsize, ht->rehash);
   new_table->test = ht->test;
   new_table->weak = ht->weak;
   new_table->slot[0] = ht->slot[0];
   new_table->slot[1] = ht->slot[1];
-  new_table->slot[2] = ht->slot[2];
+
   /* Insert live elements. */
   loop_htable_groups(ht, index) {
     loop_htable_any_record(idx) {
@@ -1751,12 +1750,11 @@ _ecl_inner_ht(cl_object size, cl_object rehash_size, cl_object rehash_threshold,
               enum ecl_httest httest, enum ecl_htweak htweak)
 {
   ecl_htable *table;
-  int sizepw=4, rehash, rehash_pw=0, threshold;
+  int rehash, rehash_pw=0, threshold;
   float threshold_float = ecl_to_float(rehash_threshold);
-  while ((sizepw<ECL_HTABLE_MAX_SIZEPW) &&
-         (((cl_index)1<<sizepw) < ecl_fixnum(size))) {
-    sizepw++;
-  }
+  /* The hash table size is rounded to a bucket size (multiplies of 16). */
+  cl_index hsize = ((cl_index)(ecl_fixnum(size)+15)) & (~((cl_index)15));
+  if(hsize==0) hsize = 16;
   /* When rehash_size is a fixnum, we fix it to x2. */
   if (floatp(rehash_size)) {
     float rsize = ecl_to_float(rehash_size);
@@ -1768,7 +1766,7 @@ _ecl_inner_ht(cl_object size, cl_object rehash_size, cl_object rehash_threshold,
   else if (threshold_float>1.0) threshold_float=1.0;
   threshold = (uint8_t)(threshold_float*64.0);
   rehash = rehash_pw | ((threshold?threshold-1:0)<<2);
-  table = _ecl_make_htable(sizepw, rehash);
+  table = _ecl_make_htable(hsize, rehash);
   table->test = httest;
   table->weak = htweak;
   return table;
@@ -2075,10 +2073,6 @@ si_copy_hash_table(cl_object hashtable)
   cl_index size2 = ecl_htable_size(new_table);
   new_table->test = old_table->test;
   new_table->weak = old_table->weak;
-  if (new_table->sizepw != old_table->sizepw
-      || new_table->rehash != old_table->rehash) {
-    ecl_internal_error("si_copy_hash_table: size invariant broken.");
-  }
   new_table->fill = old_table->fill;
   new_table->left = old_table->left;
   /* When the table has weakness we copy weak entries wholesale. There is no any
