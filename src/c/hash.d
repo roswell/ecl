@@ -1398,8 +1398,14 @@ _ecl_upsert_htable(cl_htable ht, cl_object key, cl_object val)
       slot_i=idx;
     }
     if (htable_matchp(idx, ECL_EMPTYSLOT)) {
-      /* INV the caller ensures that we have capacity. */
-      if (!slot_p) { slot_i=idx; ht->left--; }
+      if (!slot_p) {
+        if (!ht->left) {
+          /* The hashtable must grow. */
+          return OBJNULL;
+        }
+        slot_i=idx;
+        ht->left--;
+      }
       ht->fill++;
       _ecl_insert_hentry(ht, slot_i, hash, key, val);
       return ECL_NIL;
@@ -1670,13 +1676,13 @@ ecl_gethash_safe(cl_object key, cl_object hashtable, cl_object def)
 static inline cl_object
 _ecl_puthash(cl_object hashtable, cl_object key, cl_object value) {
   cl_htable ht = hashtable->hash.table;
-  if (!ht->left) {
+  while (_ecl_upsert_htable(ht, key, value) == OBJNULL) {
+    /* The hashtable must grow. */
     cl_object rehash_size = ecl_ht_rehash_size(hashtable);
     cl_object rehash_threshold = ecl_ht_rehash_threshold(hashtable);
     ht = _ecl_rehash_htable(ht, rehash_size, rehash_threshold);
     hashtable->hash.table = ht;
   }
-  _ecl_upsert_htable(ht, key, value);
   return hashtable;
 }
 
