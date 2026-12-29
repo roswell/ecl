@@ -1342,7 +1342,7 @@ ecl_match_ctrls(const uint8_t *head)
        _match && (((idx)=ecl_ctz(_match)+index) || 1);   \
        _match = _match&(_match-1))
 
-#define end_loop_htable_groups() index = (index+16)%size; }} while(0)
+#define end_loop_htable_groups() index+=16; if (index >= size) index=0; }} while(0)
 
 static inline cl_object
 _ecl_search_htable(cl_htable ht, cl_object key)

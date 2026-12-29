@@ -144,7 +144,10 @@ ecl_hash_fingerprint(uint64_t hash)
 static inline cl_index
 ecl_hash_group_index(uint64_t hash, cl_index size)
 {
-  return (cl_index)((hash%size) & ~(cl_index)15);
+  /* INV size >=16 && groups < 2^32 and the size is a multiple of 16. */
+  /* We map lower bits of hash to the number of groups to avoid division. */
+  uint64_t groups = size >> 4;
+  return (cl_index)(((hash & 0xffffffff) * groups) >> 32) << 4;
 }
 
 #endif /* ECL_HTABLE_H */
