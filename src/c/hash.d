@@ -896,10 +896,12 @@ normalize_weak_kov(cl_hentry e) {
 /* This function normalizes entries. That means that si_weak_pointer_value
    shouldn't be called on resulting entry key and value. -- jd 2019-05-28 */
 static inline cl_hentry
-normalize_hentry(cl_htable ht, cl_index index, cl_hentry output)
+_ecl_normalize_hentry(cl_htable ht, cl_index index, cl_hentry output)
 {
   cl_hentry entry = &ht->data[index];
   *output = *entry;
+  if (output->key == OBJNULL || output->value == OBJNULL)
+    return NULL;
   switch (ht->weak) {
   case ecl_htt_weak_key:
     if (GC_call_with_alloc_lock((GC_fn_type)normalize_weak_key, output))
@@ -941,15 +943,21 @@ normalize_hentry(cl_htable ht, cl_index index, cl_hentry output)
 #endif
   return NULL;
 }
-
-# define _ecl_normalize_hentry(ht,index,output)         \
-  ((ht)->weak==ecl_htt_not_weak                         \
-   ? (&(ht)->data[index])                               \
-   : normalize_hentry((ht),(index),(output)))
 #else
 # define _ecl_hentry_store_key(ht,key) (key)
 # define _ecl_hentry_store_val(ht,val) (val)
-# define _ecl_normalize_hentry(ht,index,output) (&(ht)->data[index])
+
+/* We always copy the entry to avoid a situation where concurrent writer calls
+   REMHASH and we would leak OBJNULL to the caller (for example in MAPHASH). */
+static inline cl_hentry
+_ecl_normalize_hentry(cl_htable ht, cl_index index, cl_hentry output)
+{
+  cl_hentry entry = &ht->data[index];
+  *output = *entry;
+  if (output->key == OBJNULL || output->value == OBJNULL)
+    return NULL;
+  return output;
+}
 #endif
 
 /* Package Hashtables (ecl_htt_pack) description:
@@ -1527,6 +1535,7 @@ _ecl_mapc_htable(cl_htable ht, cl_object fun)
       record = _ecl_normalize_hentry(ht, idx, &record_aux);
       if (ecl_likely(record!=NULL)) {
         cl_object key = _ecl_hentry_key(ht, record);
+        cl_object val = record->value;
         cl_funcall(3, fun, key, record->value);
       }
     }
@@ -1555,8 +1564,8 @@ _ecl_iter_htable(cl_narg narg, ...)
       if(idx<first) continue;
       record = _ecl_normalize_hentry(ht, idx, &record_aux);
       if (ecl_likely(record!=NULL)) {
-        cl_object key=_ecl_hentry_key(ht, record);
-        cl_object val=record->value;
+        cl_object key = _ecl_hentry_key(ht, record);
+        cl_object val = record->value;
         start = ecl_make_fixnum(idx+1);
         ECL_RPLACA(env, start);
         ecl_return3(the_env, start, key, val);
@@ -1582,8 +1591,8 @@ _ecl_cons_htable(cl_htable ht)
     loop_htable_any_record(idx) {
       record = _ecl_normalize_hentry(ht, idx, &record_aux);
       if (ecl_likely(record!=NULL)) {
-        cl_object key=_ecl_hentry_key(ht, record);
-        cl_object val=record->value;
+        cl_object key = _ecl_hentry_key(ht, record);
+        cl_object val = record->value;
         output = ecl_cons(ecl_cons(key, val), output);
       }
     }
@@ -2031,8 +2040,9 @@ cl_hash_table_rehash_threshold(cl_object hashtable)
    - introduce _ecl_mapc_htable_sync that takes a lock for each entry (slow)
    - come up with a lockless synchronized implementation
 
-   Currently we rely on the "undefined behavior" crutch. The undefined behavior
-   can be nasty -- while mapping we may pass OBJNULL to a function.
+   Currently we rely on the "undefined behavior" crutch. In a pessimistic
+   scenario the normalized record can contain teared key and value from
+   different entries.
 
    [*] Except that the function can use (SETF GETHASH) and REMHASH on the
    processed entry.
