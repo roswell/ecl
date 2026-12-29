@@ -1737,6 +1737,27 @@ ecl_remhash(cl_object key, cl_object hashtable)
   }
 }
 
+static inline void
+ecl_clrhash(cl_object hashtable)
+{
+  assert_type_hash_table(@[clrhash], 1, hashtable);
+  {
+    cl_object rehash_threshold = ecl_ht_rehash_threshold(hashtable);
+#ifdef ECL_THREADS
+    if (hashtable->hash.sync) {
+      cl_object sync_lock = ecl_ht_sync_lock(hashtable);
+      mp_get_rwlock_write_wait(sync_lock);
+      ECL_UNWIND_PROTECT_BEGIN(ecl_process_env()) {
+        _ecl_clear_htable(hashtable->hash.table, rehash_threshold);
+      } ECL_UNWIND_PROTECT_THREAD_SAFE_EXIT {
+        mp_giveup_rwlock_write(sync_lock);
+      } ECL_UNWIND_PROTECT_THREAD_SAFE_END;
+    } else
+#endif
+      _ecl_clear_htable(hashtable->hash.table, rehash_threshold);
+  }
+}
+
 static inline cl_htable
 _ecl_inner_ht(cl_object size, cl_object rehash_size, cl_object rehash_threshold,
               enum ecl_httest httest, enum ecl_htweak htweak)
@@ -1913,14 +1934,10 @@ cl_remhash(cl_object key, cl_object ht)
 cl_object
 cl_clrhash(cl_object hashtable)
 {
-  assert_type_hash_table(@[clrhash], 1, hashtable);
-  {
-    const cl_env_ptr the_env = ecl_process_env();
-    cl_htable ht = hashtable->hash.table;
-    cl_object rehash_threshold = ecl_ht_rehash_threshold(hashtable);
-    _ecl_clear_htable(ht, rehash_threshold);
-    ecl_return1(the_env, hashtable);
-  }
+  /* INV: ecl_clrhash() checks the type of hashtable */
+  const cl_env_ptr the_env = ecl_process_env();
+  ecl_clrhash(hashtable);
+  ecl_return1(the_env, hashtable);
 }
 
 cl_object
