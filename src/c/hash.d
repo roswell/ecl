@@ -1389,18 +1389,10 @@ _ecl_upsert_htable(cl_htable ht, cl_object key, cl_object val)
     loop_htable_record(idx,fp) {
       record = _ecl_normalize_hentry(ht, idx, &record_aux);
       if (ecl_likely(record && _ecl_hash_test(ht, hash, key, record))) {
-        _ecl_insert_hentry(ht, idx, hash, key, val);
+        ht->data[idx].value = _ecl_hentry_store_val(ht, val);
         return ECL_T;
       }
     }
-    /* FIXME this can be optimized
-
-       (if (match-free-p idx empty|tombstone)
-         (unless index-found-p
-           (setf index-found-p t
-                 insert-index idx) )
-         (when (match empty)
-           (insert insert-index))) */
     if (!slot_p && htable_matchp(idx, ECL_TOMBSTONE)) {
       slot_p=true;
       slot_i=idx;
