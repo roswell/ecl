@@ -2022,10 +2022,25 @@ cl_hash_table_rehash_threshold(cl_object hashtable)
   }
 }
 
+/* FIXME the spec says that consequences are undefined when the hash table
+   contents are modified during MAPHASH[*], so technically we are in the clear.
+   Preferably though synchronized hash tables should be protected from other
+   threads. Solutions:
+
+   - call under lock _ecl_cons_htable(ht) and work on a local copy (conses)
+   - introduce _ecl_mapc_htable_sync that takes a lock for each entry (slow)
+   - come up with a lockless synchronized implementation
+
+   Currently we rely on the "undefined behavior" crutch. The undefined behavior
+   can be nasty -- while mapping we may pass OBJNULL to a function.
+
+   [*] Except that the function can use (SETF GETHASH) and REMHASH on the
+   processed entry.
+
+   -- jd 2026-12-29 */
 cl_object
 cl_maphash(cl_object fun, cl_object hashtable)
 {
-
   assert_type_hash_table(@[maphash], 2, hashtable);
   {
     const cl_env_ptr the_env = ecl_process_env();
