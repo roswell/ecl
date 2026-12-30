@@ -123,29 +123,32 @@
 
 (defun replace (sequence1 sequence2 &key (start1 0) end1 (start2 0) end2)
   (with-start-end (start1 end1 sequence1)
-   (with-start-end (start2 end2 sequence2)
-     (declare (optimize (speed 3) (safety 0) (debug 0)))
-     (let ((length (min (- end2 start2) (- end1 start1))))
-       (declare (fixnum length))
-       ;; If the two sequences are arrays, we can use COPY-SUBARRAY.
-       ;; Otherwise we have our own loop, which relies on sequence
-       ;; iterators. It becomes inefficient when sequences overlap
-       ;; because it has to save the data.
-       (if (and (vectorp sequence1)
-                (vectorp sequence2))
-           (copy-subarray sequence1 start1 sequence2 start2 length)
-           (do* ((data (if (and (eq sequence1 sequence2)
-                                (> start1 start2))
-                           (subseq sequence2 start2 end2)
-                           sequence2))
-                 (it2 (make-seq-iterator data start2)
-                      (seq-iterator-next data it2))
-                 (it1 (make-seq-iterator sequence1 start1)
-                      (seq-iterator-next sequence1 it1)))
-                ((or (<= length 0) (null it1) (null it2)))
-             (seq-iterator-set sequence1 it1
-                               (seq-iterator-ref sequence2 it2))
-             (decf length))))))
+    (with-start-end (start2 end2 sequence2)
+      (declare (optimize (speed 3) (safety 0) (debug 0)))
+      (let ((length (min (- end2 start2) (- end1 start1))))
+        (declare (fixnum length))
+        ;; If the two sequences are arrays, we can use COPY-SUBARRAY.
+        ;; Otherwise we have our own loop, which relies on sequence
+        ;; iterators. It becomes inefficient when sequences overlap
+        ;; because it has to save the data.
+        (if (and (vectorp sequence1)
+                 (vectorp sequence2))
+            (copy-subarray sequence1 start1 sequence2 start2 length)
+            (do* ((copy-source-p (and (eq sequence1 sequence2)
+                                      (> start1 start2)))
+                  (data (if copy-source-p
+                            (subseq sequence2 start2 (+ start2 length))
+                            sequence2))
+                  (it2 (if copy-source-p
+                           (make-seq-iterator data 0)
+                           (make-seq-iterator data start2))
+                       (seq-iterator-next data it2))
+                  (it1 (make-seq-iterator sequence1 start1)
+                       (seq-iterator-next sequence1 it1)))
+                 ((or (<= length 0) (null it1) (null it2)))
+              (seq-iterator-set sequence1 it1
+                                (seq-iterator-ref data it2))
+              (decf length))))))
   sequence1)
 
 (defun filter-vector (which out in start end from-end count
