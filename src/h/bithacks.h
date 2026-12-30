@@ -10,6 +10,8 @@
    Here are listed and explained many portable C bithacks (public domain):
    https://graphics.stanford.edu/%7Eseander/bithacks.html
 
+   Another good resource is a book "Hacker's Delight" by Henry S. Warren.
+
    GCC extensions: https://gcc.gnu.org/onlinedocs/gcc/Bit-Operation-Builtins.html
    Clang extensions: https://clang.llvm.org/docs/LanguageExtensions.html
 */
