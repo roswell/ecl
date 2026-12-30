@@ -816,3 +816,15 @@
                  do (progn)
                  finally (return :final))
            :final)))
+
+;;; Created: 2016-12-30
+;;; Description
+;;;
+;;;     SEARCH does not respect START2 when the input sequence is empty.
+(deftest mix.0043.search-issues ()
+  ;; Smoke test
+  (is (eql (search "6"  "1234567890" :start2 4) 5))
+  (is (eql (search '(#\6) "1234567890" :start2 4) 5))
+  ;; Issue test
+  (is (eql (search ""  "1234567890" :start2 4) 4))
+  (is (eql (search '() "1234567890" :start2 4) 4)))
