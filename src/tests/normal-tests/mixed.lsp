@@ -828,3 +828,21 @@
   ;; Issue test
   (is (eql (search ""  "1234567890" :start2 4) 4))
   (is (eql (search '() "1234567890" :start2 4) 4)))
+
+;;; Created: 2016-12-30
+;;; Description
+;;;
+;;;     REPLACE does not respect bounds when using the same list.
+(deftest mix.0044.replace-issues ()
+  ;; Smoke test
+  (let ((a-vec (vector 0 1 2 3))
+        (b-vec (vector 0 1 2 3))
+        (a-lst (list 0 1 2 3))
+        (b-lst (list 0 1 2 3)))
+    (is (equalp (replace a-vec b-vec :start1 2 :start2 1) (vector 0 1 1 2)))
+    (is (equalp (replace a-lst b-lst :start1 2 :start2 1) (list 0 1 1 2))))
+  ;; Issue test
+  (let ((x-vec (vector 0 1 2 3))
+        (x-lst (list 0 1 2 3)))
+    (is (equalp (replace x-vec x-vec :start1 2 :start2 1) (vector 0 1 1 2)))
+    (is (equalp (replace x-lst x-lst :start1 2 :start2 1) (list 0 1 1 2)))))
