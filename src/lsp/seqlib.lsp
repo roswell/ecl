@@ -686,7 +686,7 @@ subsequence is found.  Returns NIL otherwise."
                       (declare (fixnum l e))
                       (unless (plusp l)
                         (return-from search-vector
-                          (if from-end end2 0)))
+                          (if from-end end2 start2)))
                       (1+ e)))
               (start2 start2 (1+ start2))
               (base (key (aref sequence1 start1))))
@@ -723,7 +723,7 @@ subsequence is found.  Returns NIL otherwise."
                       (declare (fixnum l e))
                       (unless (plusp l)
                         (return-from search-generic
-                          (if from-end end2 0)))
+                          (if from-end end2 start2)))
                       (1+ e)))
               (it1 (make-seq-iterator sequence1 start1))
               (base (key (seq-iterator-ref sequence1 it1)))
