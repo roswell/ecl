@@ -83,6 +83,7 @@ read_message(cl_object mailbox)
     mailbox->mailbox.read_pointer = 0;
   }
   output = mailbox->mailbox.data->vector.self.t[ndx];
+  mailbox->mailbox.data->vector.self.t[ndx] = ECL_NIL;
   mailbox->mailbox.message_count--;
   ecl_cond_var_signal(&mailbox->mailbox.writer_cv);
   return output;
