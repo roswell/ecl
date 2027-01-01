@@ -3742,8 +3742,8 @@ si_bc_compile_from_stream(cl_object input)
       cl_object position, form, source_location;
       cl_index handle;
       position = ecl_file_position(input);
-      form = cl_read(3, input, ECL_NIL, @':eof');
-      if (form == @':eof')
+      form = cl_read(3, input, ECL_NIL, input);
+      if (form == input)
         break;
       source_location = ECL_SYM_VAL(the_env, @'ext::*source-location*');
       if (source_location != ECL_NIL)
