@@ -181,3 +181,12 @@
       (values '(ext:non-negative-fixnum)
               'ext:non-negative-fixnum)
       (values '((integer 0 *)) '(integer 0 *))))
+
+;;; FIXME we can try to deduce more about range for integers.
+(def-type-propagator mod (fname number divisor)
+  (values '(real real)
+          (if (type>= 'integer number *cmp-env*)
+              (cond ((type>= 'fixnum divisor *cmp-env*)  'fixnum)
+                    ((type>= 'integer divisor *cmp-env*) 'integer)
+                    (t 'real))
+              'real)))

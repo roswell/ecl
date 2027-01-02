@@ -110,6 +110,12 @@
 
 - bugfix: (SETF DOCUMENTATION) does modify now the object's docstring
 
+- bugfix: SEARCH respects now START2 bound when the sequence is empty
+
+- bugfix: REPLACE handles correctly now shifted overlapping list self-copy
+
+- performance: MOD now propagates the result type for integer arguments
+
 * 26.5.5 changes since 26.3.27
 
 - bugfix: MAKE-PACKAGE destructively modified defining form's cons cells of
